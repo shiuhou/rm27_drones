@@ -1,5 +1,16 @@
 # RM27 repository instructions
 
+## Vision-team review branch
+
+`codex/vision-team-review` publishes RK3576 Tracking, OpenVINS/VIO and Onboard.
+Start with `docs/VISION_REVIEW.md`; follow `onboard/AGENTS.md` for runtime work.
+Tracking and VIO algorithms stay in their owning submodules. RK3576 is the current
+onboard platform; M3C/MaixCAM2/MaixCDK/AXMODEL are historical references.
+SchurVINS remains USER_PAUSED. Preserve historical evidence and unrelated WIP.
+Git publication and collaborator access do not authorize hardware, firmware,
+parameter changes, sensor capture, flight or estimator-research resumption.
+The older baseline sections below retain their original scope.
+
 These instructions apply to work from the repository root. A more specific
 `AGENTS.md` inside a nested repository takes precedence for files in that tree.
 

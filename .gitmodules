@@ -26,7 +26,7 @@
 [submodule "components/rm27_vio"]
 	path = components/rm27_vio
 	url = https://github.com/shiuhou/rm27_vio.git
-	branch = main
+	branch = codex/vision-team-review
 [submodule "components/rm27_RL"]
 	path = components/rm27_RL
 	url = https://github.com/shiuhou/rm27_RL.git
@@ -43,7 +43,7 @@
 	path = components/rm_mjcf
 	url = https://github.com/CosmosMount/rm_mjcf.git
 	branch = main
-[submodule "components/rm27_tracking"]
-	path = components/rm27_tracking
-	url = https://github.com/shiuhou/rm27_tracking.git
-	branch = main
+[submodule "components/rm27_tracking_rk3576"]
+	path = components/rm27_tracking_rk3576
+	url = https://github.com/shiuhou/rm27_tracking_rk3576.git
+	branch = codex/vision-team-review

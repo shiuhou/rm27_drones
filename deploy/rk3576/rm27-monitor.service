@@ -1,0 +1,20 @@
+[Unit]
+Description=RM27 RK3576 monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+SupplementaryGroups=video
+StateDirectory=rm27-monitor
+WorkingDirectory=/var/lib/rm27-monitor
+ExecStart=/opt/rm27/current/bin/rm27-onboard run --config /etc/rm27/monitor.json --out /var/lib/rm27-monitor/${INVOCATION_ID}
+KillMode=mixed
+TimeoutStopSec=12
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

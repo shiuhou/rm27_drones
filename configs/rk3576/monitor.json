@@ -1,0 +1,10 @@
+{
+  "camera": null,
+  "telemetry": null,
+  "duration_s": 600,
+  "max_frames": 36000,
+  "record_max_bytes": 1073741824,
+  "queue_capacity": 2,
+  "tracking_timeout_s": 2,
+  "status_interval_s": 1
+}
