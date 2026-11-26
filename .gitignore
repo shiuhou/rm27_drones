@@ -26,3 +26,6 @@
 # Local engineering plans and run records; only .agents/docs/ is tracked.
 /.agents/plans/
 /.agents/runs/
+
+# Shared camera payloads are obtained separately; only their catalog is versioned.
+/data/vision/real_camera_exposure/raw/
