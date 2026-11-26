@@ -1,24 +1,26 @@
 # RM27 全倉庫研發進度與研究背景
 
-最近更新：2026-11-26（America/New_York）。本分支`codex/vision-team-review`為視覺組原碼協作版本，包含Onboard、RK3576 Tracking與OpenVINS/VIO；下方其他研究結果保留原版本及證據範圍，不表示全部本機WIP都已發布。
+最近更新：2026-11-26（America/New_York）。三個倉庫的`main`為視覺組原碼協作入口，包含Onboard、RK3576 Tracking與OpenVINS/VIO；下方其他研究結果保留原版本及證據範圍，不表示全部本機WIP都已發布。
 
-## 視覺組 Git review 交付
+## 視覺組 main 交付
 
-| owning repository | 本review版本與責任 |
+| owning repository | main版本與責任 |
 |---|---|
-| [rm27_drones](https://github.com/shiuhou/rm27_drones/tree/codex/vision-team-review) | Onboard C++／Python runtime、配置／部署工具、系統測試、共用接口與元件釘選；父倉基底為已發布G0 `19846d09…` |
-| [rm27_tracking_rk3576](https://github.com/shiuhou/rm27_tracking_rk3576/tree/codex/vision-team-review) | `a373bde444c5d5844928be689ef7db38ac84bf36`；綠燈detector／tracker、相機採集／錄製回放與診斷 |
-| [rm27_vio](https://github.com/shiuhou/rm27_vio/tree/codex/vision-team-review) | `52d61673e7b5a6a2e6abd898d169d0ccd331151b`；Camera＋IMU錄製／OpenVINS離線診斷、native wrapper原碼／lock／patch／原上游license |
+| [rm27_drones](https://github.com/shiuhou/rm27_drones/tree/main) | 本提交釘選下列兩個子版本；Onboard C++／Python runtime、配置／部署工具、系統測試及共用接口。視覺來源承接review `c683fa2`，並保留原main `21f0d40`歷史 |
+| [rm27_tracking_rk3576](https://github.com/shiuhou/rm27_tracking_rk3576/tree/main) | `8ac514ff27156c75bca974ec821d2de1559b3a36`；綠燈detector／tracker、相機採集／錄製回放與診斷 |
+| [rm27_vio](https://github.com/shiuhou/rm27_vio/tree/main) | `d78e3abbd4def68b501632778c6c666e95398a9b`；Camera＋IMU錄製／OpenVINS離線診斷、native wrapper原碼／lock／patch／原上游license |
 
-閱讀／clone／修改入口見[視覺組導讀](docs/VISION_REVIEW.md)。只初始化兩個視覺submodule；子倉修改在各自feature branch提交，再向其`codex/vision-team-review`提PR。Onboard屬本父倉；子commit確定後才更新父倉gitlink。沒有合併main或重寫歷史。
+使用者明確要求三倉直接推main；既有main與review提交均保留在祖先歷史，沒有force push。`codex/vision-team-review`仍保存原快照（root `c683fa2`、Tracking `a373bde`、VIO `52d6167`），不隨main更新。閱讀／clone／修改入口見[視覺組導讀](docs/VISION_REVIEW.md)。只初始化兩個視覺submodule；子倉修改在各自feature branch提交，再向其`main`提PR。Onboard屬本父倉；子commit確定後才更新父倉gitlink。
 
-本輪直接驗證：隔離分支Tracking62PASS、VIO335PASS／10ROS依賴SKIP；父倉以重新從GitHub clone的兩個子commit運行Onboard／portable契約／打包測試1272PASS／4原錄製缺項SKIP，0FAIL／0ERROR。native detector及Onboard P0建置成功，CTest13＋1PASS、RGB protocol9與comparison9PASS、Runtime staging／doctorPASS。從此Git候選產生source-only包、逐檔驗證及無Git P0建置也PASS；不是fresh OS依賴安裝或實機驗收。
+本輪主線整合直接驗證：Tracking62PASS；VIO主套件335PASS／10ROS依賴SKIP、保留歷史模組的host／mock檢查59PASS、state／MAVLink／scope151PASS，合計545PASS／10SKIP。父倉Onboard／portable契約331PASS與938個subtest PASS，4個原錄製缺項SKIP；source exporter檢查3PASS。首次父倉執行另有2個detector依賴SKIP，指定前次已建置且來源未變的binary後，該2項重跑PASS。沒有將subtest數量混寫為獨立測試數。
 
-本地已測原碼包435檔的證據屬前次準備；本review僅匯入視覺／Onboard必要變更，保留遠端G0新增的11檔、凍結契約與既有RL／Non-RL／Sim基線；沒有夾帶原工作區無關研究WIP。原始影片／Camera＋IMU／log、SDK／模型、native upstream／binary／環境及plans/runs不隨Git發布。可重現命令保存在導讀；本機發布收據在原整合工作區`.agents/runs/vision_delivery/`，不作clone依賴。
+前次review發布證據（本輪未重跑全部native檢查）：native detector與Onboard P0建置、CTest13＋1PASS，RGB protocol9與comparison9PASS，Runtime staging／doctorPASS，Git來源匯出與無Git P0建置PASS；前次發布後乾淨clone及兩個子模組初始化成功。本輪主線不改root runtime／配置／測試、Tracking算法或已review的VIO runtime／patch／lock；VIO真實merge保留45項舊main歷史檔案，並標明M3C歷史／Schur USER_PAUSED及舊native來源不可混用新patch。
 
-仍未資格化：最終camera／IMU、可信曝光／採樣時間與clock mapping、匹配標定、live VIO、native pose→共同body frame（仍INVALID）、PX4融合與飛行。SchurVINS維持USER_PAUSED；M3C／MaixCAM2／MaixCDK／AXMODEL為歷史來源。Tracking第三方redistribution terms仍未確立，保留來源與既有notice、未新增授權；Git公開不代表硬體或授權資格增加。
+本地435檔原碼包屬更早的準備快照；本main僅承接必要視覺／Onboard來源與原main內容，保留遠端G0新增的11檔、凍結契約及既有RL／Non-RL／Sim基線，沒有夾帶原工作區無關WIP。原始影片／Camera＋IMU／log、SDK／模型、native upstream／binary／環境及plans/runs不作新增Git交付。可重現命令保存在導讀；本機本輪發布收據位於原整合工作區`.agents/runs/vision_delivery/main-publication.json`，不作clone依賴。
 
-使用者已授權三倉push及以Write加入同學；協作者邀請仍待提供GitHub帳號，接受邀請後才能直接寫入。公開閱讀與Git寫入權限分開。
+仍未資格化：最終camera／IMU、可信曝光／採樣時間與clock mapping、匹配標定、live VIO、native pose→共同body frame（仍INVALID）、PX4融合與飛行。SchurVINS維持USER_PAUSED；M3C／MaixCAM2／MaixCDK／AXMODEL為歷史來源。Tracking第三方redistribution terms仍未確立，保留來源與既有notice、未新增授權；Git公開不增加硬體或授權資格。
+
+使用者已授權三倉main push及以Write加入同學；協作者邀請仍待提供GitHub帳號，接受邀請後才能直接寫入。公開閱讀與Git寫入權限分開。
 
 以下保留原已發布研究快照：
 

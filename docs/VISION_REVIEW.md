@@ -1,7 +1,7 @@
 # 視覺組程式交付：Tracking、OpenVINS、Onboard
 
 這份入口供視覺組閱讀與在 Linux PC 上離線檢查目前 RK3576 原碼。
-GitHub入口為三個倉庫的 `codex/vision-team-review`。Git checkout以commit及子模組釘選識別版本；
+GitHub入口為三個倉庫的 `main`；`codex/vision-team-review`保留先前審閱快照。Git checkout以commit及子模組釘選識別版本；
 另產生的source-only包以 `SOURCE_MANIFEST.json` 逐檔核對。這是原碼審閱版本，真實相機／IMU、板端 live VIO、
 PX4 融合與飛行各有自己的驗收；本入口不啟動它們。
 
@@ -22,7 +22,7 @@ rm27_drones/                         # 父倉：Onboard與整合
 先clone父倉，再只初始化視覺所需的兩個submodule：
 
 ```bash
-git clone --branch codex/vision-team-review https://github.com/shiuhou/rm27_drones.git
+git clone https://github.com/shiuhou/rm27_drones.git
 cd rm27_drones
 git submodule update --init -- components/rm27_tracking_rk3576 components/rm27_vio
 ```
@@ -39,10 +39,10 @@ git switch -c work/onboard-review
 ```
 
 同學獲Write權限後，可在對應倉庫commit／push自己的分支，再向該倉的
-`codex/vision-team-review`提PR。子倉提交確定後，父倉再另行更新gitlink；
+`main`提PR。子倉提交確定後，父倉再另行更新gitlink；
 父倉commit不會自動提交子倉內容。不具Write權限時，可先fork對應倉庫再提PR。
-只改Tracking／VIO算法時，亦可直接clone該獨立倉庫同名review分支，不必取得全部整合倉。
-`main`目前保留既有版本，本次協作入口是上述review分支。
+只改Tracking／VIO算法時，亦可直接clone該獨立倉庫的main，不必取得全部整合倉。
+三個倉庫的日常協作入口是`main`；先前review分支保留，不會隨main自動更新。
 
 ## 從哪裡開始讀
 
@@ -206,7 +206,7 @@ clock mapping、匹配模式的內參／外參／IMU噪聲與來源hash；
 
 ## 團隊審閱與元件責任
 
-| owning repository | 本review分支的內容 |
+| owning repository | main的內容 |
 |---|---|
 | `shiuhou/rm27_tracking_rk3576` | detector／tracker、Python 採集與回放、配置、測試、來源說明 |
 | `shiuhou/rm27_vio` | OpenVINS 錄製／診斷入口、native wrapper／lock／patch、資料契約與測試 |
@@ -215,7 +215,7 @@ clock mapping、匹配模式的內參／外參／IMU噪聲與來源hash；
 同學可用Git checkout或source-only包讀原碼、重跑具名離線檢查；回饋時帶commit或manifest hash。
 按上方說明在各自owning repo提交feature branch，子倉提交確定後再更新父倉釘選。
 把整包複製成父倉普通檔案會失去原本的元件邊界，不作為發布方法。
-本次原碼發布位於`codex/vision-team-review`，沒有合併main。協作者邀請／接受狀態與程式版本分開記錄。
+本次依使用者指示將原碼整合到三個倉庫的`main`，保留原main與review歷史，沒有force push。協作者邀請／接受狀態與程式版本分開記錄。
 第三方檔案保留既有來源與 license；尚未確立的 redistribution terms 不由本文件補授權。
 
 RK3576 是唯一現行平台。M3C／MaixCAM2／MaixCDK／AXMODEL 為歷史來源，

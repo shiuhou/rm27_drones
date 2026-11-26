@@ -2,12 +2,12 @@
 
 ## 視覺組 GitHub 協作入口
 
-本review分支`codex/vision-team-review`包含RK3576綠燈Tracking、OpenVINS/VIO和Onboard。
+三個倉庫的`main`包含RK3576綠燈Tracking、OpenVINS/VIO和Onboard；`codex/vision-team-review`保留先前審閱快照。
 從[視覺組導讀](docs/VISION_REVIEW.md)閱讀結構、clone、修改分支、依賴與PC驗證方式。
 Onboard在本倉；Tracking、VIO是`components/`下的獨立submodule。只初始化這兩個即可開始視覺原碼審閱：
 
 ```bash
-git clone --branch codex/vision-team-review https://github.com/shiuhou/rm27_drones.git
+git clone https://github.com/shiuhou/rm27_drones.git
 cd rm27_drones
 git submodule update --init -- components/rm27_tracking_rk3576 components/rm27_vio
 ```
@@ -30,12 +30,12 @@ RK3576是現行機載平台，MaixCAM2/M3C/AXMODEL為歷史來源；SchurVINS維
 | PX4 固件／SITL 整合 | [rm27_drone_px4](https://github.com/shiuhou/rm27_drone_px4) |
 | VIO／單目 SLAM | [rm27_vio](https://github.com/shiuhou/rm27_vio) ／ [rm27_slam](https://github.com/shiuhou/rm27_slam) |
 | 可重用機型與場地資產 | [rm_mjcf](https://github.com/CosmosMount/rm_mjcf) |
-| Tracking | [rm27_tracking_rk3576](https://github.com/shiuhou/rm27_tracking_rk3576/tree/codex/vision-team-review)，在 `components/rm27_tracking_rk3576/`；原MaixCAM2路徑為歷史來源 |
+| Tracking | [rm27_tracking_rk3576](https://github.com/shiuhou/rm27_tracking_rk3576/tree/main)，在 `components/rm27_tracking_rk3576/`；原MaixCAM2路徑為歷史來源 |
 
 新仿真開發歸 Sim 的 `rm27_sim/`；根 `rm27/` 保有整合、歷史研究與遷移兼容責任。
 本分支下方的 180 g／RMUC2026 命令與結果屬既有 root 基線；新 Ver2／2027 場地
 應依對應 Sim 版本的 README 操作，不能把不同機型或導航來源的成功混為完整任務驗收。
-父repo記錄固定gitlink；本review更新Tracking／VIO釘選及Tracking路徑，branch設定不會自動更新commit。
+父repo記錄固定gitlink；本次main同步Tracking／VIO釘選及Tracking路徑，branch設定不會自動更新commit。
 其他歷史／Sim組件版本維持原基線，見[總覽](report.md)。
 
 日常啟動與查看指令：[START_HERE.md](START_HERE.md)（繁體中文速查表）。
