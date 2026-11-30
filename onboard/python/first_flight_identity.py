@@ -11,10 +11,16 @@ from telemetry import mav
 
 
 SOURCE_FILES = ("first_flight.py", "first_flight_mavlink.py", "first_flight_identity.py", "telemetry.py")
+REFERENCE_FILES = ("reference_mission.py", "reference_tracking.py", "timesync.py",
+                   "runtime_adapters.py", "runtime_contracts.py")
+RATE_RESPONSE_FILES = ("rate_response_mission.py",)
 FIRMWARE_FIELDS = {"flight_sw_version", "flight_custom_version_hex", "vendor_id", "product_id"}
 INTEGER_FORMATS = {mav.MAV_PARAM_TYPE_UINT8: "B", mav.MAV_PARAM_TYPE_INT8: "b",
                    mav.MAV_PARAM_TYPE_UINT16: "H", mav.MAV_PARAM_TYPE_INT16: "h",
                    mav.MAV_PARAM_TYPE_UINT32: "I", mav.MAV_PARAM_TYPE_INT32: "i"}
+# The explicit roll-model profile needs 81 read-only pins, including disabled
+# filters and allocator assumptions. This bounds identity reads, not flight.
+MAX_ADMISSION_PARAMETERS = 96
 
 
 def digest_json(value):
@@ -22,23 +28,39 @@ def digest_json(value):
                                      allow_nan=False).encode()).hexdigest()
 
 
-def runner_source_hashes():
+def runner_source_hashes(*, visual=False, reference=False, rate_response=False):
+    if sum((visual, reference, rate_response)) > 1:
+        raise ValueError("Only one mission route extension may be selected")
+    names = ((*SOURCE_FILES, "visual_mission.py") if visual else
+             (*SOURCE_FILES, *REFERENCE_FILES) if reference else
+             (*SOURCE_FILES, *RATE_RESPONSE_FILES) if rate_response else SOURCE_FILES)
     return {name: hashlib.sha256(Path(__file__).with_name(name).read_bytes()).hexdigest()
-            for name in SOURCE_FILES}
+            for name in names}
 
 
 def sources_match(expected):
     try:
-        return runner_source_hashes() == expected
-    except OSError:
+        visual = isinstance(expected, dict) and set(expected) == {*SOURCE_FILES, "visual_mission.py"}
+        reference = isinstance(expected, dict) and set(expected) == {*SOURCE_FILES, *REFERENCE_FILES}
+        rate_response = isinstance(expected, dict) and set(expected) == {*SOURCE_FILES, *RATE_RESPONSE_FILES}
+        actual = (runner_source_hashes(rate_response=True) if rate_response else
+                  runner_source_hashes(reference=True) if reference else
+                  runner_source_hashes(visual=True) if visual else runner_source_hashes())
+        return actual == expected
+    except (OSError, ValueError):
         return False
 
 
-def mission_hash(settings):
-    return digest_json(asdict(settings))
+def mission_hash(settings, *, visual=None, reference=None, rate_response=None):
+    if sum(value is not None for value in (visual, reference, rate_response)) > 1:
+        raise ValueError("Only one mission route extension may be selected")
+    content = ({"mission": asdict(settings), "rate_response": rate_response} if rate_response is not None else
+               {"mission": asdict(settings), "reference": reference} if reference is not None else
+               asdict(settings) if visual is None else {"mission": asdict(settings), "visual": visual})
+    return digest_json(content)
 
 
-def validate_profile(profile, settings):
+def validate_profile(profile, settings, *, visual=None, reference=None, rate_response=None):
     """Validate configuration before opening a transport. Never learn expected values live."""
     required = {"profile_id", "firmware", "parameters", "source_sha256", "mission_sha256", "timeout_s"}
     if not isinstance(profile, dict) or set(profile) != required:
@@ -55,8 +77,9 @@ def validate_profile(profile, settings):
     if (not isinstance(version, str) or len(version) != 16 or
             any(char not in "0123456789abcdef" for char in version)):
         raise ValueError("Firmware custom version must be exactly eight bytes, lowercase hex")
-    if not isinstance(profile["parameters"], dict) or not 1 <= len(profile["parameters"]) <= 64:
-        raise ValueError("Admission requires 1..64 explicitly typed parameters")
+    if (not isinstance(profile["parameters"], dict)
+            or not 1 <= len(profile["parameters"]) <= MAX_ADMISSION_PARAMETERS):
+        raise ValueError(f"Admission requires 1..{MAX_ADMISSION_PARAMETERS} explicitly typed parameters")
     for name, expected in profile["parameters"].items():
         if not isinstance(name, str) or not name.isascii() or not 1 <= len(name) <= 16 or "\x00" in name:
             raise ValueError("Invalid MAVLink parameter name")
@@ -79,9 +102,38 @@ def validate_profile(profile, settings):
                 struct.pack("<f", value)
             except (OverflowError, struct.error) as error:
                 raise ValueError("REAL32 parameter is out of range") from error
-    if not sources_match(profile["source_sha256"]):
+    if reference is not None:
+        adapter = reference.get('rate_adapter')
+        model = adapter.get('model_identity') if isinstance(adapter, dict) else None
+        if (not isinstance(model, dict) or digest_json(model) != adapter.get('model_sha256')
+                or not isinstance(model.get('parameters'), dict) or not model['parameters']):
+            raise ValueError('Reference adapter requires its complete declared model identity')
+        commit = model.get('firmware_commit')
+        if (not isinstance(commit, str) or len(commit) != 40 or
+                any(char not in '0123456789abcdef' for char in commit)):
+            raise ValueError('Reference adapter requires its pinned firmware commit')
+        # This checks PX4's advertised commit field only. The owned local
+        # fixture separately checks the complete binary hash before launch.
+        custom_version = (int(commit[:16], 16) & 0xFFFFFFFFFF000000).to_bytes(8, 'little').hex()
+        if firmware['flight_custom_version_hex'] != custom_version:
+            raise ValueError('Reference adapter firmware expectation differs from its model')
+        for name, required in model['parameters'].items():
+            admitted = profile['parameters'].get(name)
+            if (not isinstance(required, dict) or set(required) != {'type', 'value'} or
+                    admitted is None or admitted['type'] != required['type']):
+                raise ValueError('Reference adapter parameter expectation missing or mismatched:' + name)
+            try:
+                matches = (struct.pack('<f', admitted['value']) == struct.pack('<f', required['value'])
+                           if admitted['type'] == mav.MAV_PARAM_TYPE_REAL32 else
+                           type(required['value']) is int and admitted['value'] == required['value'])
+            except (TypeError, OverflowError, struct.error):
+                matches = False
+            if not matches:
+                raise ValueError('Reference adapter parameter expectation missing or mismatched:' + name)
+    if profile["source_sha256"] != runner_source_hashes(visual=visual is not None, reference=reference is not None,
+                                                       rate_response=rate_response is not None):
         raise ValueError("Runner source identity mismatch")
-    if profile["mission_sha256"] != mission_hash(settings):
+    if profile["mission_sha256"] != mission_hash(settings, visual=visual, reference=reference, rate_response=rate_response):
         raise ValueError("Mission configuration identity mismatch")
     timeout = profile["timeout_s"]
     if type(timeout) not in (int, float) or not math.isfinite(timeout) or not .1 <= timeout <= 30:

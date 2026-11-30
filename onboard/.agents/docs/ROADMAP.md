@@ -6,6 +6,27 @@
 
 ## 1. 當前基線
 
+
+### 自主任務本機交付（2026-11-30）
+
+本次發布獨立任務腳本、原生狀態與 TIMESYNC、離線報告、被動 G0／規劃輸入及配套 Sim／PX4 接口；
+原 142 g、1 m／初始機頭方向 3 m／固定 yaw 的首飛配置保持不變。
+長程 goal 已由使用者清除；本次只按後續指示發布，不恢復實驗或板端工作。
+
+| 證據類別 | 保存的結果與限制 |
+|---|---|
+| Headless 閉環 SITL | `artifacts/autonomy-first-flight-03`：65.223 s 首飛 PASS；`autonomy-visual-02`：74.888 s 非接觸視覺路線 PASS。使用數值 flow/range 與診斷下限，非真實感測資格。 |
+| 保存參考的閉環 SITL | `autonomy-reference-04`：51.663473 s，2.008146 s 保持窗、39 個樣本最大三維誤差 8.703478 mm；167/167 決策原生狀態及 proof 完整，16,727 段馬達施加紀錄。PASS 僅限此固定純 roll 候選的取樣保持。 |
+| 負結果 | `autonomy-first-flight-mtf`：真實近地下限導致地面 navigation_invalid，FAIL／未解鎖。`autonomy-visual-native-01`：原場地性能導致 stale_position，FAIL。reference-01／02 的時鐘與滾轉失敗保留。 |
+| 離線回放／幾何 | 167 決策被動投影、Run04 同源輸入與獨立 native01 靜態幾何檢查 PASS；兩份場景不可拼成同一捕獲。真正 terminal query BLOCKED／NOT_RUN，缺同目標場景記錄。 |
+| 性能診斷 | 隔離 MuJoCo BVH 修正平均 5.867369→1.312395 ms，80 成對端點／接觸／力一致；原 <1 ms gate 仍 FAIL，未採用引擎。後續 batch 候選 0/160 步、NOT_RUN，不納入發布。 |
+| Live-view／RK3576／真機 | 本輪 NOT_RUN；板未開機，跨機工作 BLOCKED。真 VIO 校準／健康、近地策略、接觸與恢復均未由軟體檢查取得資格。 |
+
+上述是原工作區保存的歷史實驗結果，不是發布 checkout 重跑。原始 ULog、圖像、模型與
+hash-pinned Non-RL 記錄留本機且不隨 Git 交付；重現需另備這些輸入，缺項應 BLOCKED／SKIP。
+執行入口及來源限制見 [README](../../README.md)。發布驗證只跑相關軟體／套件檢查。
+
+
 板端已確認為 YR-rk3576、Debian 12／ARM64、kernel 6.1.141。ONB-P0 版本與配置診斷通過。ONB-P1 通過 UVC、綠燈像素追蹤、SITL 跨機監看與錄製回放。
 
 已固定：總倉根目錄下 `onboard/`、C++ 核心 Hybrid、PC Source of Truth、`deploy/rk3576` 打包、`/opt/rm27` 正式安裝；ONB-P1 使用 USB 相機和 PC PX4 SITL，採 monitor-only。
@@ -17,6 +38,17 @@
 manifest 來源身份核對與變造原碼拒收 PASS，新增驗證在既有 `test_verify_pc.py`。
 證據為總倉 `artifacts/vision-review-onboard.d0f2tp9l/{original_no_git,verified}.json`；
 這是主機軟體與 source-only 可重建性結果，非新板端／實拍／PX4 融合或飛行結果，沒有 commit／push。
+
+
+本次隔離發布驗證：Onboard／PX4 adapter／scene 共 **332 個不同測試 PASS、34 subtests PASS、38 SKIP**
+（pytest 執行顯示340 PASS，其中報告檔的8項因命令重複選入，不重算獨立案例）。SKIP 為缺原始
+候選／camera／VIO 記錄或 PC detector。額外舊契約檢查實際有5項 FAIL，原因分別是3項缺 ULog／
+歷史導航錄製、2項缺 RL 專用 interpreter，對應資格 **BLOCKED**；未改弱測試或記為PASS。
+Sim **219 PASS／1歷史資料SKIP**；PX4 **43 PASS**、wheel建置／隔離安裝／namespace smoke PASS。
+本次沒有重跑 headless閉環、live-view 或硬體飛行（NOT_RUN）。
+
+發布依賴：Sim `1a1efa1d7b9cd9f1b26b3bbd9394b4a2d0a5f226`、
+PX4 `27869732bda43128a27412b5902e376bbf5e3ff4`，均直接發布main；父倉gitlink固定這兩個commit。
 
 ## 2. 里程碑與依賴
 

@@ -382,3 +382,210 @@ def test_passive_telemetry_rejects_future_receipts(monkeypatch):
     assert status["heartbeat_received_monotonic_ns"] == 11_000_000_000
     assert status["link"] == "STALE"
     assert all(not field["valid"] for field in status["fields"].values())
+
+
+def timesync_policy():
+    return dict(request_interval_s=.2, max_rtt_s=.01, valid_for_s=.5,
+                source_quantum_ns=1000, max_rate_error_ppm=100)
+
+
+def test_timesync_matches_real_udp_peer_and_preserves_exchange_bound(monkeypatch):
+    now = [10_000_000_000]
+    monkeypatch.setattr("telemetry.time.monotonic_ns", lambda: now[0])
+    encoder = mav.MAVLink(None, srcSystem=22, srcComponent=1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
+        peer.bind(("127.0.0.1", 0))
+        peer.settimeout(.02)
+        address = unused_port()
+        with Telemetry(bind=address, peer=peer.getsockname(), system=22,
+                       allow_tx=["TIMESYNC"], timesync=timesync_policy()) as monitor:
+            peer.sendto(heartbeat().pack(encoder), address)
+            for sample in range(3):
+                h0 = 10_000_000_000 + sample * 200_000_000
+                now[0] = h0
+                monitor.poll()
+                packet, _ = peer.recvfrom(2048)
+                request = mav.MAVLink(None).parse_buffer(packet)[0]
+                assert request.get_type() == "TIMESYNC"
+                assert (request.tc1, request.ts1) == (0, h0)
+                monitor.poll()
+                with pytest.raises(socket.timeout):
+                    peer.recvfrom(2048)
+                now[0] += 2_000_000
+                reply = mav.MAVLink_timesync_message(h0 + 1_000_000 - 5_000_000_000, h0)
+                if sample == 0:
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as stray:
+                        stray.sendto(reply.pack(encoder), address)
+                    other = mav.MAVLink(None, srcSystem=23, srcComponent=1)
+                    peer.sendto(reply.pack(other), address)
+                    peer.sendto(mav.MAVLink_timesync_message(reply.tc1, h0 + 1).pack(encoder), address)
+                    monitor.poll()
+                    assert monitor.status()["clock_sync"]["pending_h0_ns"] == h0
+                    assert monitor.rejected == 2
+                peer.sendto(reply.pack(encoder), address)
+                monitor.poll()
+                state = monitor.status()["clock_sync"]
+                assert state["accepted_samples"] == sample + 1
+                assert state["state"] == ("VALID" if sample == 2 else "NOT_INITIALIZED")
+            assert state["revision"] == 3
+            assert (state["h0_ns"], state["fc_ns"], state["h2_ns"]) == (h0, reply.tc1, now[0])
+            assert state["offset_lower_ns"] == 5_000_000_000 - 1_000_000 - 1000
+            assert state["offset_upper_ns"] == 5_000_000_000 + 1_000_000 + 1000
+            assert monitor.sent == state["request_count"] == 3
+            assert state["pending_h0_ns"] is None
+            peer.sendto(reply.pack(encoder), address)
+            monitor.poll()
+            assert monitor.status()["clock_sync"]["revision"] == 3
+            assert monitor.status()["clock_sync"]["rejected_samples"] == 2
+            now[0] = state["expires_host_ns"]
+            assert monitor.status()["clock_sync"]["state"] == "STALE"
+            monitor.reset_epoch()
+            state = monitor.status()["clock_sync"]
+            assert state["source_epoch"] == 1 and state["accepted_samples"] == 0
+            assert "fc_ns" not in state and state["pending_h0_ns"] is None
+
+
+def test_timesync_bounded_timeout_inconsistency_and_clock_reset():
+    from timesync import ClockSync
+
+    sync = ClockSync(timesync_policy())
+    sent = []
+
+    def send(stamp):
+        sent.append(stamp)
+        return True
+
+    sync.poll(1_000_000_000, False, send)
+    assert sent == []
+    sync.poll(1_000_000_000, True, send)
+    sync.poll(1_011_000_000, True, send)
+    assert sync.pending is None and sent == [1_000_000_000]
+    assert not sync.observe(500_000_000, 1_000_000_000, 1_011_000_000)
+    for h0 in (1_200_000_000, 1_400_000_000, 1_600_000_000):
+        sync.poll(h0, True, send)
+        assert sync.observe(h0 - 500_000_000, h0, h0 + 1_000_000)
+    assert sync.status(h0 + 1_000_000, True)["state"] == "VALID"
+    sync.poll(1_800_000_000, True, send)
+    assert not sync.observe(1_600_000_000, 1_800_000_000, 1_801_000_000)
+    assert sync.status(1_801_000_000, True)["reason"] == "offset_interval_inconsistent"
+    assert sync.proof is None and sync.accepted_samples == 0
+    for h0 in (2_000_000_000, 2_200_000_000, 2_400_000_000):
+        sync.poll(h0, True, send)
+        assert sync.observe(h0 - 500_000_000, h0, h0 + 1_000_000)
+    sync.poll(2_600_000_000, True, send)
+    assert not sync.observe(1_000_000_000, 2_600_000_000, 2_601_000_000)
+    assert sync.status(2_601_000_000, True)["reason"] == "source_clock_reversed"
+    sync.reset(1)
+    sync.poll(2_000_000_000, True, send)
+    assert sync.status(2_000_000_000, True)["reason"] == "host_clock_reversed"
+    assert sync.pending is None  # No reuse of an old request token after reset.
+    # Adjacent overlap alone is insufficient: all three exchanges must have
+    # one feasible offset history under the declared rate-error allowance.
+    sync = ClockSync({**timesync_policy(), "source_quantum_ns": 0, "max_rate_error_ppm": 0})
+    for index, lower in enumerate((500_000_000, 509_000_000, 518_000_000)):
+        h0 = 3_000_000_000 + index * 200_000_000
+        sync.poll(h0, True, send)
+        assert sync.observe(h0 - lower, h0, h0 + 10_000_000) is (index < 2)
+    assert sync.status(h0 + 10_000_000, True)["reason"] == "offset_interval_inconsistent"
+
+    # Expiry revokes qualification without forgetting the continuity anchor.
+    # Resuming the same clock needs three new replies, not just one.
+    sync = ClockSync(timesync_policy())
+    for h0 in (3_000_000_000, 3_200_000_000, 3_400_000_000):
+        sync.poll(h0, True, send)
+        assert sync.observe(h0 - 500_000_000, h0, h0 + 1_000_000)
+    previous = dict(sync.proof)
+    sync.poll(5_000_000_000, True, send)
+    assert sync.state == "STALE" and sync.accepted_samples == 0 and sync.proof == previous
+    assert sync.observe(4_500_000_000, 5_000_000_000, 5_001_000_000)
+    assert sync.state == "NOT_INITIALIZED" and sync.accepted_samples == 1
+    for count, h0 in enumerate((5_200_000_000, 5_400_000_000), start=2):
+        sync.poll(h0, True, send)
+        assert sync.observe(h0 - 500_000_000, h0, h0 + 1_000_000)
+        assert sync.accepted_samples == count
+    assert sync.state == "VALID" and sync.source_epoch == 0
+
+
+def test_timesync_policy_requires_explicit_tx_and_complete_assumptions():
+    settings = dict(bind=("127.0.0.1", 12000), peer=("127.0.0.1", 12001), system=22)
+    with pytest.raises(ValueError, match="transmit permission"):
+        Telemetry(**settings, timesync=timesync_policy())
+    for policy in ({}, {**timesync_policy(), "max_rate_error_ppm": float("nan")},
+                   {**timesync_policy(), "max_rtt_s": .3},
+                   {**timesync_policy(), "source_quantum_ns": 1.5}):
+        with pytest.raises(ValueError):
+            Telemetry(**settings, allow_tx=["TIMESYNC"], timesync=policy)
+    receiver = Telemetry(**settings, allow_tx=["TIMESYNC"])
+    assert receiver.clock_sync is None
+    assert receiver.status()["clock_sync"] is None
+
+
+@pytest.mark.parametrize("discontinuous_fc_ns,new_offset_ns", [
+    (2_200_000_000, 8_400_000_000),
+    (2_500_000_000, 8_100_000_000),
+], ids=["source-clock-reversed", "offset-history-inconsistent"])
+@pytest.mark.parametrize("gap_ns", [0, 1_000_000_000], ids=["live-proof", "expired-proof"])
+def test_timesync_discontinuity_cannot_rebind_cached_native_odometry(
+        monkeypatch, discontinuous_fc_ns, new_offset_ns, gap_ns):
+    from runtime_adapters import vehicle_from_monitor
+    from runtime_contracts import Status, Timestamp
+    from runtime_state import StateBuilder
+
+    now = [10_000_000_000]
+    monkeypatch.setattr("telemetry.time.monotonic_ns", lambda: now[0])
+    receiver = Telemetry(bind=("127.0.0.1", 12000), peer=("127.0.0.1", 12001), system=22,
+                         allow_tx=["TIMESYNC"], timesync={**timesync_policy(),
+                             "valid_for_s": 1., "source_quantum_ns": 0, "max_rate_error_ppm": 0})
+    encoder = mav.MAVLink(None, srcSystem=22, srcComponent=1)
+
+    def receive(message):
+        receiver.observe(mav.MAVLink(None).parse_buffer(message.pack(encoder))[0], now[0])
+
+    def exchange(h0, fc):
+        receiver.clock_sync.poll(h0, True, lambda stamp: True)
+        now[0] = h0 + 2_000_000
+        receive(mav.MAVLink_timesync_message(fc, h0))
+
+    def native_state(sample_us):
+        receive(mav.MAVLink_odometry_message(
+            sample_us, mav.MAV_FRAME_LOCAL_NED, mav.MAV_FRAME_LOCAL_NED,
+            0., 0., 0., [1., 0., 0., 0.], 0., 0., 0., 0., 0., 0.,
+            [float("nan")] * 21, [float("nan")] * 21, 0, mav.MAV_ESTIMATOR_TYPE_AUTOPILOT, 0))
+        flags = (mav.ESTIMATOR_ATTITUDE | mav.ESTIMATOR_VELOCITY_HORIZ |
+                 mav.ESTIMATOR_VELOCITY_VERT | mav.ESTIMATOR_POS_HORIZ_REL |
+                 mav.ESTIMATOR_POS_VERT_ABS | mav.ESTIMATOR_PRED_POS_HORIZ_REL)
+        receive(mav.MAVLink_estimator_status_message(sample_us, flags, 0., 0., 0., 0., 0., 0., .1, .1))
+
+    def vehicle():
+        return vehicle_from_monitor(receiver.status(), host_clock_epoch="host-fixture")
+
+    builder = StateBuilder({name: .75 for name in ("vehicle", "vio", "perception", "telemetry")})
+    receive(heartbeat())
+    for h0 in (10_000_000_000, 10_200_000_000, 10_400_000_000):
+        exchange(h0, h0 - 8_000_000_000)
+    native_state(2_400_000)
+    original_receipt = now[0]
+    assert builder.update("vehicle", vehicle()).accepted
+    assert builder.snapshot(Timestamp(now[0], "linux_monotonic", "host-fixture", "evaluation")).vehicle.validity is Status.VALID
+
+    exchange(10_600_000_000 + gap_ns, discontinuous_fc_ns)
+    assert receiver.epoch == 1
+    assert not receiver.fields
+    assert receiver.clock_sync.proof is None
+    # A repeated/unmatched response must not advance the new epoch again.
+    receive(mav.MAVLink_timesync_message(discontinuous_fc_ns, 10_600_000_000 + gap_ns))
+    assert receiver.epoch == 1
+
+    new_offset_ns += gap_ns
+    for h0 in (10_800_000_000 + gap_ns, 11_000_000_000 + gap_ns, 11_200_000_000 + gap_ns):
+        exchange(h0, h0 - new_offset_ns)
+    assert receiver.status()["clock_sync"]["state"] == "VALID"
+    assert now[0] - original_receipt == 800_000_000 + gap_ns  # Older than the 750 ms vehicle TTL.
+    # Without clearing the old epoch, the shifted mapping makes that unchanged
+    # sample appear only 402/702 ms old and silently restores VALID.
+    assert vehicle() is None
+    native_state((h0 - new_offset_ns) // 1000)
+    restored = vehicle()
+    assert restored.source.epoch == 1
+    assert builder.update("vehicle", restored).accepted
+    assert builder.snapshot(Timestamp(now[0], "linux_monotonic", "host-fixture", "evaluation")).vehicle.validity is Status.VALID

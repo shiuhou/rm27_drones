@@ -81,6 +81,75 @@ class Timestamp:
 
 
 @dataclass(frozen=True)
+class ClockMapping:
+    """A correlated PX4 TIMESYNC exchange, with explicit clock-rate assumptions.
+
+    h0/h2 are host monotonic send/receive times; fc is the PX4 boot response.
+    Nonnegative transport delay bounds host-minus-PX4 offset by the round trip,
+    expanded by source quantization and declared maximum relative clock drift.
+    source_quantum_ns bounds the absolute timestamp error of each source
+    reading, both the TIMESYNC response and the native sample being mapped.
+    Three consistent replies establish admission, not a measured drift bound.
+    """
+    source_clock_epoch: str
+    host_clock_epoch: str
+    h0_ns: int
+    fc_ns: int
+    h2_ns: int
+    source_quantum_ns: int
+    max_rate_error_ppm: float
+    expires_host_ns: int
+    revision: int
+    accepted_samples: int
+
+    def __post_init__(self):
+        _text(self.source_clock_epoch, "source clock epoch")
+        _text(self.host_clock_epoch, "host clock epoch")
+        for name in ("h0_ns", "fc_ns", "h2_ns", "source_quantum_ns", "expires_host_ns",
+                     "revision", "accepted_samples"):
+            _integer(getattr(self, name), name)
+        if (not self.h0_ns <= self.h2_ns < self.expires_host_ns or self.fc_ns <= 0
+                or not 0 <= self.source_quantum_ns <= 30_000_000_000 or self.accepted_samples < 3):
+            raise ValueError("Clock mapping needs three replies and an ordered bounded exchange")
+        if (type(self.max_rate_error_ppm) not in (int, float) or not math.isfinite(self.max_rate_error_ppm)
+                or not 0 <= self.max_rate_error_ppm < 1_000_000):
+            raise ValueError("Clock mapping needs an explicit finite relative-rate bound")
+
+
+@dataclass(frozen=True)
+class SynchronizedTimestamp(Timestamp):
+    """Original native timestamp plus optional proof; never receipt-relabelled."""
+    mapping: Optional[ClockMapping] = None
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.clock_domain != "px4_boot":
+            raise ValueError("TIMESYNC proof applies only to PX4 boot samples")
+        if self.mapping is not None and (not isinstance(self.mapping, ClockMapping)
+                or self.mapping.source_clock_epoch != self.clock_epoch):
+            raise ValueError("Clock mapping source epoch differs from the native sample")
+
+
+def timestamp_age(stamp, now):
+    """Return nominal/min/max age and mapping error without changing source time."""
+    if stamp.compatible(now):
+        age = (now.timestamp_ns - stamp.timestamp_ns) / 1e9
+        return age, age, age, None if age >= 0 else "source_time_in_future"
+    proof = stamp.mapping if isinstance(stamp, SynchronizedTimestamp) else None
+    if (proof is None or now.clock_domain != "linux_monotonic"
+            or now.clock_epoch != proof.host_clock_epoch):
+        return None, None, None, "unmapped_source_clock_or_epoch"
+    if not proof.h2_ns <= now.timestamp_ns < proof.expires_host_ns:
+        return None, None, None, "clock_mapping_expired_or_future"
+    source_error = 2 * proof.source_quantum_ns
+    drift = math.ceil((abs(stamp.timestamp_ns-proof.fc_ns) + source_error) * proof.max_rate_error_ppm / 1e6)
+    lower = stamp.timestamp_ns + proof.h0_ns - proof.fc_ns - source_error - drift
+    upper = stamp.timestamp_ns + proof.h2_ns - proof.fc_ns + source_error + drift
+    minimum, maximum = (now.timestamp_ns-upper)/1e9, (now.timestamp_ns-lower)/1e9
+    return (minimum+maximum)/2, minimum, maximum, None if minimum >= 0 else "clock_uncertainty_reaches_future"
+
+
+@dataclass(frozen=True)
 class VehicleState:
     source: SourceIdentity
     stamp: Timestamp
@@ -221,7 +290,8 @@ def contract_from_dict(payload):
         return {key: contract_from_dict(value) for key, value in payload.items()}
     name = payload["contract_type"]
     registry = {cls.__name__: cls for cls in
-                (SourceIdentity, Timestamp, VehicleState, VIOState, PerceptionMeasurement, TelemetryState)}
+                (SourceIdentity, Timestamp, ClockMapping, SynchronizedTimestamp,
+                 VehicleState, VIOState, PerceptionMeasurement, TelemetryState)}
     if name in ("CombinedState", "ChannelState", "Observation"):
         from runtime_state import ChannelState, CombinedState, Observation
         registry.update({cls.__name__: cls for cls in (ChannelState, CombinedState, Observation)})

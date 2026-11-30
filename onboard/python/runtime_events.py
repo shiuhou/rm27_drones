@@ -26,7 +26,7 @@ EVENT_TYPES = {
     "vio": "VIOState", "telemetry": "TelemetryState", "combined_state": "CombinedState",
     "observation": "Observation", "navigation": "NavigationCommand",
     "arbitration": "ArbitrationDecision", "health": "SystemHealth",
-    "health_transition": "dict", "evaluation": "dict",
+    "health_transition": "dict", "evaluation": "dict", "channel_reset": "dict",
 }
 
 

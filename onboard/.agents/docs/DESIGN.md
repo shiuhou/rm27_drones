@@ -1,6 +1,6 @@
 # RM27 Onboard — DESIGN
 
-版本：1.2｜日期：2026-11-12｜狀態：實作設計基準，軟體及硬體驗證範圍分別依 ROADMAP 與活動 PLAN。
+版本：1.3｜建立：2026-11-12｜文件對齊：2026-11-30｜狀態：實作設計基準，軟體及硬體驗證範圍分別依 ROADMAP 與活動 PLAN。
 
 需求以 [SPEC.md](SPEC.md) 為準；進度以 [ROADMAP.md](ROADMAP.md) 為準。以下工程路徑相對 `rm27_drones` 根目錄。實際檔案按需要建立，不把目錄樹當成功條件。
 
@@ -61,7 +61,11 @@ PC PX4 SITL ── MAVLink/UDP → Flight Bridge → Monitor / Recorder
 
 這是邏輯邊界，不要求第一版建立固定數目的 service。Capture／Tracking 可先同一 vision worker 內運行；當跨程序消費影像時才引入影像 IPC。保留重工作與 Bridge 的故障隔離，不先建立 SLAM、Policy、Recovery 空程序。
 
-OpenVINS 使用獨立 C++ estimator runner。當前 monitor 透過 typed snapshot 接入其來源資料，並組裝 State／Observation 與被動 Control Arbiter。Mission／Recovery Supervisor 留在後續階段。
+OpenVINS 使用獨立 C++ estimator runner。當前 monitor 已有 native pose 的 typed adapter，
+可選顯式安裝／世界註冊完成原生姿態到共同 body frame 的座標換算；實測校準及追蹤健康仍須資格化，
+輸出維持 `INVALID / UNKNOWN`，不形成可控制的 VIO 狀態。
+Runtime 組裝 State／Observation 與被動 Control Arbiter；獨立 FF1 任務入口見下文。
+完整 Mission／Recovery Supervisor 留在後續階段。
 
 ## 3. 接口與唯一來源
 
@@ -114,9 +118,16 @@ PX4 SITL／simulator 運行在 PC，板端只運行 Bridge。端點、peer 身�
 
 預設零發送；必要時只顯式允許 `HEARTBEAT`／`TIMESYNC`。所有寫入經單一檢查出口，不暴露 raw passthrough，也不允許以一般 `COMMAND_LONG` 繞過。需要調整遙測流時先在 PC SITL 端配置，不自行擴大板端權限。
 
-`TIMESYNC` 的 offset／RTT／有效區間只服務已驗證的時鐘映射，不等於 Camera–IMU 同步。測試需包含 timeout、來源重啟及 forbidden-message 在 socket 出口被阻止；只測旗標不夠。
+`timesync.py` 預設停用，需 `allow_tx` 包含 `TIMESYNC` 且提供五項完整 policy；欄位見
+[README](../../README.md#onb-arch-02-runtime-基礎)。接收端先驗證 peer／system／component，
+同步器至多保留一筆待回覆請求，核對 echo、來源 epoch 與 RTT。三筆回覆須具有符合配置速率上界的
+共同可行偏移歷史才有效；輸出仍保留最近一次交換的完整邊界，不以樣本數宣稱誤差縮小。
+`source_quantum_ns` 是每次原生讀值的絕對誤差上界，`max_rate_error_ppm` 是按來源時鐘秒
+宣告的相對速率上界；協議使用 nanoseconds 不代表這些假設已量測。offset／RTT／有效區間
+不等於 Camera–IMU 同步。測試包含 timeout、來源重啟及 forbidden-message 在 socket 出口被阻止。
 
-未來受控輸出另行接入 Control Arbiter、command lease／expiry 與 MCU failsafe 驗收。本輪沒有 live-control profile。
+P0／P1 monitor 沒有 live-control profile。獨立 FF1 候選已有具名任務與發送出口，
+尚未接入完整 Control Arbiter；其本機 SITL 與真機資格分別驗收，不擴大 monitor 的 allowlist。
 
 ## 6. 配置、生命週期與調度
 
@@ -197,7 +208,23 @@ Observation、仲裁及健康轉移。具體執行與驗證結果見活動 PLAN�
 改變會被拒絕。四個 slot 彼此保留獨立 validity、age 及缺失原因。
 `VALID / STALE / INVALID / NOT_INITIALIZED / SOURCE_UNAVAILABLE / TIME_INCOMPATIBLE`
 為共同狀態。時間差以相同 clock domain／epoch 為前提，來源時間與 receipt、
-processing completion 保留各自語義。不同時間域保持 `TIME_INCOMPATIBLE`。
+processing completion 保留各自語義。不同時間域沒有有效顯式映射時保持 `TIME_INCOMPATIBLE`。
+
+原生 PX4 樣本可使用 `SynchronizedTimestamp` 保留原始時間，附上不可變 `ClockMapping`：
+來源／主機 epoch、`h0_ns` 請求、`fc_ns` 原生回覆、`h2_ns` 接收、誤差假設、到期時間及 revision。
+對來源樣本 `S`，令 `q=source_quantum_ns`、`r=max_rate_error_ppm/1e6`，主機取得時間區間為
+`[S+h0-fc-w, S+h2-fc+w]`，其中 `w=2q+ceil((abs(S-fc)+2q)*r)`。
+兩個讀值的量化誤差及其時間間隔上的漂移都計入，沒有用 RTT 中點代替誤差邊界。
+`timestamp_age` 回傳 nominal／minimum／maximum；`age_s` 保存 nominal，TTL 判定使用 maximum。
+映射過期、epoch 不符或區間觸及未來皆不能輸出有效 channel。
+
+已觀察到的來源時鐘倒退或偏移歷史不一致，使 Telemetry 增加一次 epoch，清除舊欄位、健康及映射；
+此 epoch 表示連續資料段，不宣稱每次都是實體重開機。重複未配對回覆不再次增加 epoch。
+單筆 RTT 拒收只丟棄該回覆，既有映射仍受原有效期約束。到期使映射失效並重新要求三筆一致回覆，
+但保留最後一次交換與可行偏移歷史供連續性檢查；到期不代表可以接受任意新偏移。
+Monitor 觀察到 epoch 變化時立即
+呼叫 `RuntimeCoordinator.reset_channel`，即使 adapter 尚無新樣本，也不得保留舊有效 VehicleState。
+重新取得三筆一致回覆後仍須新 epoch 的位置與估測健康，不能重綁舊樣本。
 
 Vehicle v1 的 `frame` 為 parent，位置與線速度在該 frame 表示。
 `orientation_wxyz` 使用 Hamilton WXYZ，旋轉方向為 body FRD 到 parent；
@@ -207,9 +234,29 @@ PX4 adapter 沿用本地 `msg/versioned/VehicleAttitude.msg` 及
 單位依元素為 m²、m·rad、rad²。未知 covariance 保持 null。
 角速度有值時要求獨立 `angular_velocity_frame`。Perception 保留來源幀身份、像素、尺寸、原始時間及
 可選接收／處理完成時間。未知值與未知 covariance 使用 `null`。
-OpenVINS adapter 保留 `openvins_G`、原生整數 dataset timestamp 與位置／速度，
-其原生 JPL quaternion 到共同姿態的映射仍待資格驗證，因此該 VIOState
-以 `INVALID` 和具體 reason 呈現，原生 quaternion 留在來源紀錄。
+
+`Telemetry` 接收 PX4 原生 `ODOMETRY`，`vehicle_from_monitor` 以同一封包的位置、四元數與速度
+組裝 VehicleState，保留 `timestamp_sample` 的 boot-us 語義。有效 pose 限已登記的 LOCAL_NED；
+線速度依 `child_frame_id` 保留於 parent 或由 BODY_FRD 旋轉至 parent，角速度始終標為 body FRD。
+原生 covariance 對角資料與未知項留在接收紀錄，不能補成完整矩陣；VehicleState covariance 保持 null。
+`quality=0` 表示未知，仍須同 epoch、新鮮且時間相容的 `ESTIMATOR_STATUS` 導航旗標。
+`reset_counter` 改變或來源時間倒退使相關快取與健康失效；Telemetry／FlightLink 共用一次 epoch 重置，
+不接受重置前的健康資料。原生來源另帶 `:odometry` 身份；一旦收到便不以舊的分離欄位補救失效，
+已准入來源切換須顯式重置 StateBuilder。此為接收端適配，不增加 ODOMETRY 發送或控制權。
+
+`vio_from_native_pose` 預設保留 `openvins_G`、原生整數 dataset timestamp 與位置／速度，
+不提供未註冊的 body orientation。可選 `registration` 明示 ID、source ID／epoch、clock epoch、
+parent frame、`q_parent_from_G_wxyz`／`p_G_in_parent_m`、
+`q_imu_from_body_wxyz`／`p_body_in_imu_m`；body 固定為 FRD，兩個旋轉均為 Hamilton child→parent。
+固定 OpenVINS `69488123…` 的 JPL `R_I_from_G` 使用負叉積項，因此原始 quaternion 重排為 WXYZ
+後即為 Hamilton `R_G_from_I`，不取共軛。姿態按 parent←G←I←body 組合，位置加上旋轉後的安裝位移。
+registration SHA-256 納入輸出來源身份，校準或世界註冊改變不能靜默延續原 StateBuilder stream。
+
+時間仍是 `dataset_camera` 的原始整數 nanoseconds；傳入的 source epoch 表示呼叫端 session，
+不是已量得的 native reset count，也不把 camera-to-IMU offset 當作 host clock mapping。
+原生 CSV 沒有角速度，非零安裝位移所需的旋轉速度項不可補造，body 線速度因此為 null。
+零位移時只旋轉原生線速度。所有這類換算仍保留 `INVALID / UNKNOWN`、null covariance／角速度，
+解析案例或既有 dataset row 的換算檢查不替代實測安裝、時鐘與 tracking health 資格。
 
 Observation 由各 channel、validity masks、data ages、既有 SystemHealth 與
 明確單位組成。context 僅接受有限的 mode／source／experiment／run_id／platform／
@@ -230,7 +277,8 @@ future SITL readiness 的證據限於軟體接口及測試。
 sidecar 在同一 output 目錄保存 `runtime-events.jsonl` 與
 `runtime-events-manifest.json`，monitor 上限為 16 MiB／10,000 events，
 單筆上限 1 MiB。它記錄來源契約、評估時間、health／context／提案輸入與
-CombinedState／Observation／仲裁／健康轉移等衍生事件。
+CombinedState／Observation／仲裁／健康轉移等衍生事件。來源清除以非衍生 `channel_reset`
+保存 channel、原因與觀察時間；回放在相同順序清除 slot 與 admission 快取後才處理後續評估。
 manifest 保存配置、數量、位元組數及 SHA-256，完成語義為應用程式寫入完成。
 容量或寫入失敗保留 incomplete 及 reason，runtime 續行並公開 recording error。
 
@@ -276,7 +324,11 @@ Manifest 記錄實際使用的 root／component revision、gitlink 差異、依�
 
 本文件承接 `ONBOARD_ARCHITECTURE.md` 的設計內容，工程位置以本版根目錄 `onboard/` 為準；SPEC 承接需求，ROADMAP 承接階段。來源文件標明新權威入口後保留來源身份，不繼續平行更新三套內容，也不擅自刪除原件。
 
-待完成的資格驗證包括最終載板驅動／IMU／校準、OpenVINS 姿態與共同 frame 映射、受控 SITL 出口整合，以及實際工作負載下的資源與時限。USB mode、跨機 endpoint、ARM64 toolchain／依賴與配置上限依現有部署說明及各輪證據核對。軟體選擇只在影響架構時更新本文件；具體值歸配置，測試流水歸 PLAN。
+待完成的資格驗證包括最終載板驅動／IMU／校準、OpenVINS 實測 body／世界註冊及追蹤健康、
+完整 Runtime／仲裁器的受控出口整合，以及實際工作負載下的資源與時限。
+FF1 的獨立 ASM2／PX4 光流測距出口已有本機成功證據，不能再統稱所有 SITL 控制都未接通。
+USB mode、跨機 endpoint、ARM64 toolchain／依賴與配置上限依現有部署說明及各輪證據核對。
+軟體選擇只在影響架構時更新本文件；具體值歸配置，測試流水歸 PLAN。
 
 ## 9. ONB-NAV-01 非接觸視覺航向研究入口
 
@@ -361,3 +413,162 @@ nonfinite 只在紀錄中標 null，在 runtime admission 中仍判無效。
 Sim的 `rm27_sim.autopilot.first_flight` 擁有本機PX4／ASM2／數值flow-range的有界生命週期；
 原導航腳本在另一進程執行。獨立取樣檢查採相同誤差和穩定時長，分列時鐘覆蓋、原生落地接觸、
 ULog armed期間融合與版本證據；沒有完整資料就不通過。此檢查不取代四Q evaluator或連續碰撞驗證。
+
+### 無羅盤來源與分離執行
+
+PX4 component 擁有 `flow_no_mag`／`mtf_no_mag`；兩者沿用同一 flow 控制基準，停用磁場發布並設定
+`SYS_HAS_MAG=0`、`EKF2_MAG_TYPE=5`。前者的 0.01 m flow 下限是數值診斷條件；後者的 0.08 m
+flow 下限與 0.02–6 m 測距邊界是規格候選，須保留原始 ray 的近地無效性，不能用厘米量化把無效值變有效。
+它們都不是已量測的 MTF-02P 安裝性能；相對 yaw 與絕對 heading 資格分開。既有 `flow`／`mtf` 結果按原 profile 保留。
+
+Sim fixture 的預設仍啟動本機任務子程序；`--external-mission` 僅發布帶唯一 admission ID 的
+`mission-config.json`／`mission_ready`，讓同一腳本獨立執行。明示 fixture／mission IP，觀察
+armed→landed／disarmed 並保留日誌尾段，wall timeout 有界。匯入外部 `mission/summary.json`／
+`trace.jsonl` 後以 `--assess-output` 核對配置、來源及證據。同主機 loopback 才共用 monotonic；
+跨主機物理評價回報 `cross_host_decision_clock_not_mapped`，不能把兩端時間直接相減。板端可達性及部署另驗。
+
+### 離線任務報告
+
+`python/mission_report.py RUN_DIRECTORY` 從保存的任務／fixture 結果產生單一 `report.html`，
+以內嵌 SVG 顯示高度、軌跡及時間線，列出融合、版本、缺失與異常原因。它不開啟通訊或重跑任務；
+缺少原始時刻時不推定失敗時間。Sim 可顯式指定 `--report-script` 在證據完成後呼叫它，
+報告生成狀態與飛行／物理評價分開，不加入控制迴圈。
+定位曲線、初始高度基準與時間線的可用性共同要求有限位置、`navigation_valid`，以及有限的
+position receipt／決策時間且 age 在保存的 `state_ttl_s` 內；失效樣本留空，不畫預設零位置。
+報告從 `model.json` 與擷取摘要分列原生場地保留範圍、接觸地面／測距面及合成燈設定／實際渲染紀錄，
+不把原生幾何或 renderer-only emission 當作實機校準；只更新 HTML，保留任務摘要與 ULog。
+
+### 完整非接觸 VisualMission
+
+`python/visual_mission.py run` 以共同 mission 配置加完整 `visual` 區塊執行。它繼承 `Mission` 的
+健康、控制權、參考限幅、超時與 LAND 規則，只擴展路線；`operate` 的 mission／before_step hooks
+共用 `FlightLink` 迴圈。HOLD 後依序 ACQUIRE → ALIGN → APPROACH → OBSERVE → RETREAT →
+SETTLE → LAND；ALIGN 有獨立評估週期。到登記停距觀察後退回原懸停位置，原 FF1 固定 yaw 航線保持獨立。
+
+`visual.target_map` 明示 local NED 的目標位置 `c`、單位 front normal `n` 與正 stand-off `d`。
+法向可傾斜，但水平分量不可退化；`begin_route` 固定原懸停高度 `z_h`，求有向平面距離的交點：
+`g_z=z_h`，`g_xy=c_xy+n_xy*(d-n_z*(z_h-c_z))/(n_x²+n_y²)`。
+水平航程仍受既有 `distance_m` 限制，不能沿法向改變懸停高度。
+
+原生 Sim 場景在任務前以宣告的起飛世界基準 `W0` 及新鮮、disarmed 的 PX4 本地基準 `L0`
+凍結註冊：`L=L0+B(W-W0)`，`B=diag(1,-1,-1)`；法向只乘 `B`。
+原始世界標記、地面及註冊保存於 `model.json`，最終 local map 納入 admission hash，飛行中不以真值重配準。
+獨立評價從原始世界平面與地面計算停距、懸停及落地參考，核對地圖註冊與取樣滑台靜止；
+取樣一致性不代表連續靜止或完整場地碰撞驗證。
+
+`visual.input` 明示 bind／peer、source ID、epoch、`linux_monotonic` 及本機 boot ID；第一版限
+127.0.0.1。UDP packet 帶 schema version、同一來源／時鐘、sequence、`captured_monotonic_s`
+與絕對 NED `bearing_rad`（無目標為 null）。接收端限制每包 2048 bytes／每 tick 32 包，拒絕錯誤來源、
+時鐘、重播與過期／未來資料；0.3 s TTL 及兩筆不同新幀的確認由 VisualMission 管理。
+失鎖立即凍結位置參考、重新獲取逾 20 s 按共同規則中止；epoch 改變鎖住視覺任務，不自動重入。
+Yaw 只依有效 bearing，以既有 30°/s 上限對準；到點連續觀察 3 s，像素大小不作距離。
+
+`first_flight_identity.py` 對視覺入口驗證既有四份首飛來源加 `visual_mission.py`，並對完整
+`{mission, visual}` canonical JSON 計算任務 hash。地圖或輸入來源改變必須重新建立 admission。
+trace 保留輸入計數、`visual_observation`、yaw setpoint、reference／goal 及既有決策時間；
+Sim 的 `visual_sensor.py` 擁有 RGB renderer／既有 detector 與 capture 時 PX4 估計姿態配對，
+只傳 bearing，不把 renderer 真值姿態或目標位置送進影像觀測。停距使用登記地圖，仍非純視覺定位。
+總體視覺評價還要求感測 producer 的完整性結果；完整閉環結果依實際 artifact／ROADMAP，不能由接口或單元檢查代替。
+
+### 接觸／恢復的接續邊界
+
+後續接觸／恢復消費既有 Non-RL／RL 候選；Onboard 不複製規劃器或訓練控制器。
+交接前須核對 142 g 模型、有效狀態／frame／clock／epoch、命令語義及唯一控制出口。
+已有直接馬達、排程接觸或合成估測的局部案例，不能直接改標為 PX4 或真實感測閉環。
+接觸後估測恢復、影像重新獲取及完整重複任務仍分別驗收；保存狀態的相機回放只提供可見性證據。
+
+`python/reference_mission.py` 是這個邊界的第一個獨立路線擴展，重用 Mission 與 `operate`：
+TAKEOFF → HOLD → RATE_HANDOVER → REFERENCE → SETTLE → LAND。RATE_HANDOVER 發送零角速度及
+固定 `mg/cos(entry tilt)` 推力，確認交接後才啟動 REFERENCE 的軌跡時鐘。`reference_tracking.py` 有界讀取原 trace（壓縮 8 MiB、
+解壓 32 MiB、每列 256 KiB、10,000 列），核對 trace、config、experiment identity、實際載入的
+owning source、ASM2 142 g registry／metadata，再呼叫原 `reference_from_record` 保留 ancestry。
+只採 8.89 s 的 −Y 4 cm／1 s＋2 s hold；參考支援至 12.89 s，執行只涵蓋原紀錄至 11.89 s。
+
+令 `B=diag(1,-1,-1)`、`C=Rz(initial_yaw)B`、`h` 為原首飛的懸停 NED 目標、`p0` 為保存起點。
+固定註冊為 `p_saved=p0+Cᵀ(p_ned-h)`、`v_saved=Cᵀv_ned`、
+`R_saved_flu=CᵀR_ned_frd B`、`omega_flu=B omega_frd`；參考則為 `h+C(p_ref_saved-p0)`。
+時間只將 controller evaluation 對齊為 `8.89 + host_now - route_start`；座標轉換後的原量測仍保存
+PX4 acquisition 秒及完整 typed stamp／source。控制用的派生狀態另按原映射的名義 age 推算：
+`p_pred=p+v*age`、`R_pred=R*Exp(omega_body*age)`，速度及角速度保持，明示預測方法、表徵時間、
+age 上下界與原始取得時間。名義 age 不是已量精確延遲；預測不更新原量測或其映射，不延長 90 ms
+准入，不以真值重新配準，也不產生一個冒充新量測的 SynchronizedTimestamp。
+
+明示的本機 roll 介面候選保留 `ApproachTracker.command`，以現有 `translation_gains` API 指定
+`(2,2)`，attitude gain 仍為 7；固定 50 Hz／`control_dt_s=0.02`，原 200 Hz 設定不改。
+額外前饋僅來自保存參考的解析 acceleration／jerk，沿用 owning helper 的 signed world rate。
+固定 PX4 PID／allocator、原 ASM2 慣量／40 ms motor 與 gyro filters 構成 roll rate 模型 `G(s)`，
+以 `F(s)=Q(s)/G(s)`、`Q=(1+0.02s)^-2` 預算有界參考率；兩極點由兩個既定 control ticks 選定，
+不是把量得的 112 ms 動態響應當作傳輸延遲。解鎖前以 1 ms reference grid／FOH 計算整段及保持尾部，
+運行中只按原 elapsed time 取值，再將名義 world roll 的差量轉入派生 body frame 加到原 CTBR。
+它不平移軌跡時間、不改參考 p/v/a 或 collective 的計算公式；回授與狀態推算仍會改變實際推力值。
+只支持這份純 roll 參考，不能把模型套用到獨立 pitch／yaw 需求；總率／推力原限制保持。
+原 motor lead 輸出僅記診斷，PX4 擁有 rate loop／allocation；原延續段增益調度、積分補償和
+研究 estimator 明示 NOT_REPLAYED。線性預測只用來選候選，實際資格依獨立 Sim 評分。
+
+`observe` 透過既有 `vehicle_from_monitor`／`timestamp_age` 核對原生狀態、frame、body rate、健康及
+時鐘映射；有界保留 `ceil(max_age * rate_hz)+2` 筆（本配置 7 筆）原始狀態及其首次映射，
+按原取得時間選取完整 age 區間在 0–0.09 s 的最新一筆。只有觸及未來的時間不確定性可以等待；
+最新健康／映射失效立即清空。依來源與取得時間去重，保留來源時間高水位，不能用新映射讓重複
+資料續期或回填已失效的待用資料。每次控制前再次核對最大 age ≤ 0.09 s。來源／clock epoch 或語義改變、取得時間倒退、
+主機控制 tick 重複／倒退皆拒收，異常沿用共同中止流程。`reference.timesync` 要求 §5 同一五項
+policy；本次值為 interval 0.2 s、max RTT 0.05 s、validity 0.5 s、每讀值誤差 4 ms、rate bound
+10,000 ppm，僅為顯式本機假設。`FlightLink` 只在 execute＋明示 CTBR limit＋127.0.0.1 UDP
+時新增 SET_ATTITUDE_TARGET／mask 128；既有 PX4 adapter 將 FLU rates 轉 FRD，總推力除以
+4.4145 N，出口核對有限值、5.7 rad/s 向量範數、0–1 thrust、SYS/COMP 及兩 tick expiry。
+
+完整 `reference` 區塊包含候選路徑／trace SHA、registry、位移／時長／容差、五項 timesync policy
+及 PX4 control adapter SHA，與 mission 一起納入 admission；來源清單為原四份加 reference_mission、
+reference_tracking、timesync、runtime_adapters、runtime_contracts。模型專用介面另綁定明示 profile、
+固定 binary／registry／metadata 與 PID／filter／allocator 的唯讀參數期望；沿用 IdentityAdmission，
+不新增參數寫入路徑。為完整列出模型依賴，單一參數准入的有界容量由 64 增至 96，其他任務的
+實際參數集合與飛行門檻不變。fixture 的本機 binary hash 核對不是 MAVLink 對遠端 binary 的證明。
+結束時重核來源與候選輸入。
+Sim 僅讀保存多項式資料核對端點，依初始物理位置及 yaw 獨立評價原保持窗的 1 cm 三維誤差、
+物理／主機 2 s 覆蓋，不讀 Non-RL 控制器來產生預期結果；後續寬容差 SETTLE 不替代這項資格。
+這只評價取樣末端保持，並非整條曲線追蹤、連續碰撞或原接觸／恢復重播；執行與使用入口見 README。
+
+被動交接重用 `rm27_exchange/px4_handover.py` 與原 G0，沒有新增控制器／規劃器。
+`ReferenceMission` 在每次 RATE_HANDOVER／REFERENCE 決策保存當次 selected VehicleState
+及 typed decision；不從下一次 receipt 重建，重複樣本的原 proof 不變。
+Exchange 明示接收方模型、來源、COM、保存世界到 PX4 local NED 的註冊，先保留原
+acquisition-time kinematics，再交給原 schema／Snapshot／admission／native projection。
+TIMESYNC 整數 proof 在每次適配核對，G0 affine clock 只額外保守包住浮點表示誤差。
+此原生狀態不冒充決策時刻 PREDICTED；未知 covariance／actuator／target 仍未知。
+另有 scoped `project_px4_decision_values`，先重新核對原 snapshot 與 native evidence，才回傳
+host-clock PREDICTED 被動視圖。原 snapshot 的取得時刻及單樣本 clock registration 保持；
+定速／定 body-rate 推算沿原 90 ms 界，記錄原 decision／horizon／age bounds，不聲稱物理誤差界。
+原 delivery 未記錄；可用時間上界取原「選中該樣本」的 decision，與原送達量測明確區分。
+此視圖不改通用 `project_native`，也不是已准入的新 G0 Snapshot 或 runtime 控制資格。
+既有 `px4_planning_inputs` 將此被動視圖轉到原 saved-reference 時鐘，綁定同一 capture 的
+summary／trace／model／actual motor journal，並保留 parent polynomial 和原 nominal rate。
+完整命令 prefix 從宣告零 activation 以原 `activation_at` 計算；重疊施加區間不產生 scalar。
+Scene adapter 另外驗證同一 capture 的原目標／場地來源與裁切，轉換靜態幾何到 saved world，
+重用 Sim `SceneClearance`、既有 ContactScorer 靜態綁定及 Non-RL geometry 工具；不步進、
+不讀 aircraft truth、不修改 parent 或 controller。真正候選搜尋仍使用既有 GreenGuidance。
+
+實際馬達紀錄由 PX4 Runtime 的可選 `actuator_recorder` 在每次既有 `advance` 完成後提供，
+Sim fixture 從新建 MjData 的 t=0 保存 startup zero 及全部 HIL 施加區間、FC 原時戳、
+host 邊界、馬達順序和 normalized→force-target 映射。宣告的零初始 activation 不是量測；
+不從 CTBR 逆算馬達或讀旋翼真值補 EstimatedState。Sim owns 有界檔案和關檔完整性，
+不能把發送紀錄或只有磁碟 checksum 當成完整施加 prefix。此資料供後續控制模型驗證，
+尚不等於 Non-RL 5 ms direct-motor 的 activation／時序／authority 接口。
+
+`first_flight.RateHandover` 由兩個明確的本機 CTBR 任務共用，只判定狀態，不發命令。
+固定 PX4 v1.17 的 HEARTBEAT 將 `vehicle_control_mode.flag_control_attitude_enabled` 映射到
+STABILIZE bit；要求先有新鮮 armed OFFBOARD／STABILIZE=1，發出第一筆 rate 指令後再收到
+同 epoch、STABILIZE=0、AUTO/MANUAL=0 的新心跳。這是姿態控制層釋放狀態，不是封包 ACK；
+SITL 另從 ULog 核對 position／attitude=false、rates=true。最長等待 `min(command_timeout_s, 1 s)`，
+失效沿共同 ABORT_LAND；不重發 OFFBOARD，不以等待固定時間冒充確認。ATTITUDE_TARGET 的姿態
+時戳／推力可能仍來自舊姿態設定，因此不把它作交接證明。
+
+`rate_response_mission.py` 是獨立的固定小幅 roll 診斷，沿用同一 Mission／operate／輸出出口。
+它不消費保存軌跡、不使用 Non-RL 或真值。142 g registry／metadata／adapter 以 SHA 綁定；
+交接前後要求 tilt≤0.5°、speed≤0.03 m/s，釋放後執行 2.6 s 的 ±0.1 rad/s 對稱指令，
+然後回原懸停點 SETTLE、LAND。`time_boot_ms=0` 明示未指定，不充當主機與 FC 的時鐘映射；
+響應評價使用同一 ULog 內的率設定發布時戳與角速度取得時戳。`rate_response` 設定及入口來源
+納入 admission，和 reference／visual 互斥；生命週期／物理端點與角速度響應分開判定。
+
+原生鏡片回放的明示燈亮條件由Sim現有 `replay.onboard_camera.apply_marker_light` 管理。
+`OnboardRecording(..., marker_light={geom_name, emission})` 預設為None；啟用後在update_scene後
+以model geometry ID／objtype精確定位，只改該MjvGeom.emission，不修改MJB、model材質或物理。
+每幀及summary保存原／新發光值與合成光照來源；它是一項可選渲染假設，不是相機／實體燈校準。

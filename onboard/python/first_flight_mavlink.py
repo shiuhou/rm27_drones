@@ -57,11 +57,15 @@ class SerialPort:
 class FlightLink(Telemetry):
     allowed = {**Telemetry.allowed, "COMMAND_LONG": mav.MAVLink_command_long_message,
                "SET_POSITION_TARGET_LOCAL_NED": mav.MAVLink_set_position_target_local_ned_message,
+               "SET_ATTITUDE_TARGET": mav.MAVLink_set_attitude_target_message,
                "PARAM_REQUEST_READ": mav.MAVLink_param_request_read_message}
     observed = frozenset(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "ESTIMATOR_STATUS",
                           "EXTENDED_SYS_STATE", "SYS_STATUS", "RC_CHANNELS", "ODOMETRY"))
+    rate_packet_fields = ("time_boot_ms", "target_system", "target_component", "type_mask", "q",
+                          "body_roll_rate", "body_pitch_rate", "body_yaw_rate", "thrust")
 
-    def __init__(self, link, settings, *, execute=False, admission=None):
+    def __init__(self, link, settings, *, execute=False, admission=None, timesync=None,
+                 rate_thrust_limit_rad_s=None):
         if not isinstance(link, dict) or type(execute) is not bool:
             raise ValueError("Explicit transport configuration is required")
         self.serial = link.get("transport") == "serial"
@@ -83,6 +87,14 @@ class FlightLink(Telemetry):
             if set(link) != {"bind", "peer", "system", "component"}:
                 raise ValueError("UDP requires explicit bind, peer, system and component")
             endpoint = link
+        if rate_thrust_limit_rad_s is not None:
+            if (type(rate_thrust_limit_rad_s) not in (int, float) or
+                    not math.isfinite(rate_thrust_limit_rad_s) or rate_thrust_limit_rad_s <= 0):
+                raise ValueError("Simulated body-rate control requires a finite positive norm limit")
+            if (not execute or self.serial or
+                    any(self.endpoint(endpoint[key])[0] != "127.0.0.1" for key in ("bind", "peer"))):
+                raise ValueError("Simulated body-rate control requires execute and loopback UDP")
+        self.rate_thrust_limit_rad_s = rate_thrust_limit_rad_s
         self.execute, self.settings = execute, settings
         self.samples = {}
         self.clock_offsets = {}
@@ -94,7 +106,11 @@ class FlightLink(Telemetry):
         allowed = {"HEARTBEAT", "COMMAND_LONG", "SET_POSITION_TARGET_LOCAL_NED"} if execute else set()
         if self.identity:
             allowed.update(("COMMAND_LONG", "PARAM_REQUEST_READ"))
-        super().__init__(**endpoint, ttl_s=settings.heartbeat_ttl_s, allow_tx=tuple(allowed))
+        if timesync is not None:
+            allowed.add("TIMESYNC")
+        if rate_thrust_limit_rad_s is not None:
+            allowed.add("SET_ATTITUDE_TARGET")
+        super().__init__(**endpoint, ttl_s=settings.heartbeat_ttl_s, allow_tx=tuple(allowed), timesync=timesync)
 
     def __enter__(self):
         if not self.serial:
@@ -151,6 +167,9 @@ class FlightLink(Telemetry):
             self.send(mav.MAVLink_heartbeat_message(mav.MAV_TYPE_ONBOARD_CONTROLLER,
                       mav.MAV_AUTOPILOT_INVALID, 0, 0, mav.MAV_STATE_ACTIVE, 3))
             self.last_heartbeat_sent = now
+        if self.clock_sync is not None:
+            live = self.heartbeat is not None and 0 <= now - self.heartbeat < self.ttl
+            self.clock_sync.poll(now, live, lambda stamp: self.send(mav.MAVLink_timesync_message(0, stamp)))
 
     def identity_status(self, now_s):
         if self.identity is None:
@@ -176,13 +195,14 @@ class FlightLink(Telemetry):
         identified = (message.get_srcSystem(), message.get_srcComponent()) == (self.system, self.component)
         previous = self.samples.get(kind) if identified else None
         timestamp = getattr(message, "time_boot_ms", getattr(message, "time_usec", None))
+        reset_required = bool(previous and kind == "ODOMETRY" and
+                              message.reset_counter != previous[0].reset_counter)
         if previous and timestamp is not None:
             old = getattr(previous[0], "time_boot_ms", getattr(previous[0], "time_usec", None))
-            if timestamp == old:
+            if timestamp == old and not reset_required:
                 return
-            if timestamp < old:
-                self.reset_epoch()
-        if previous and kind == "ODOMETRY" and message.reset_counter != previous[0].reset_counter:
+            reset_required |= timestamp < old
+        if reset_required:
             self.reset_epoch()
         if previous and kind == "LOCAL_POSITION_NED" and timestamp > previous[0].time_boot_ms:
             elapsed = (timestamp - previous[0].time_boot_ms) / 1000
@@ -225,6 +245,7 @@ class FlightLink(Telemetry):
                 state.receipts[names[kind]] = received
             if kind == "HEARTBEAT":
                 state.mode = px4_mode(message.custom_mode)
+                state.heartbeat_base_mode = message.base_mode
                 state.armed = bool(message.base_mode & mav.MAV_MODE_FLAG_SAFETY_ARMED)
                 state.system_ok = message.system_status in (mav.MAV_STATE_STANDBY, mav.MAV_STATE_ACTIVE)
             elif kind == "LOCAL_POSITION_NED":
@@ -256,6 +277,13 @@ class FlightLink(Telemetry):
         return state
 
     def send(self, message):
+        if type(message) is mav.MAVLink_set_attitude_target_message:
+            packet = {name: getattr(message, name) for name in self.rate_packet_fields}
+            thrust_body = getattr(message, "thrust_body", (0., 0., 0.))
+            if (not self._valid_rate_packet(packet) or not isinstance(thrust_body, (tuple, list)) or
+                    len(thrust_body) != 3 or any(type(value) not in (int, float) or value != 0 for value in thrust_body)):
+                self.blocked += 1
+                return False
         if type(message) is mav.MAVLink_command_long_message:
             unused = (message.param3, message.param4, message.param5, message.param6, message.param7)
             read_identity = (self.identity is not None and message.command == mav.MAV_CMD_REQUEST_MESSAGE and
@@ -300,6 +328,27 @@ class FlightLink(Telemetry):
                 self.disconnect()
             raise
 
+    def _valid_rate_packet(self, packet):
+        """Accept only the existing PX4Adapter rate/thrust packet, in body FRD."""
+        if (not self.execute or self.rate_thrust_limit_rad_s is None or
+                not isinstance(packet, dict) or set(packet) != set(self.rate_packet_fields)):
+            return False
+        if (type(packet["time_boot_ms"]) is not int or not 0 <= packet["time_boot_ms"] < 2 ** 32 or
+                any(type(packet[name]) is not int for name in ("target_system", "target_component", "type_mask")) or
+                (packet["target_system"], packet["target_component"], packet["type_mask"]) !=
+                (self.system, self.component, 128)):
+            return False
+        q = packet["q"]
+        if not isinstance(q, (list, tuple)) or len(q) != 4:
+            return False
+        rates = tuple(packet[name] for name in ("body_roll_rate", "body_pitch_rate", "body_yaw_rate"))
+        if any(type(value) not in (int, float) or not math.isfinite(value)
+               for value in (*q, *rates, packet["thrust"])):
+            return False
+        return (tuple(q) == (1., 0., 0., 0.) and math.hypot(*rates) <= self.rate_thrust_limit_rad_s and
+                all(abs(value) <= float.fromhex("0x1.fffffep+127") for value in rates) and
+                0 <= packet["thrust"] <= 1)
+
     def dispatch(self, action, now):
         if not self.execute or not action["issued_s"] <= now <= action["expires_s"]:
             raise ValueError("Flight output disabled or action expired")
@@ -307,6 +356,10 @@ class FlightLink(Telemetry):
             message = mav.MAVLink_set_position_target_local_ned_message(
                 0, self.system, self.component, mav.MAV_FRAME_LOCAL_NED, POSITION_MASK,
                 *action["position_ned_m"], 0, 0, 0, 0, 0, 0, action["yaw_rad"], 0)
+        elif action["kind"] == "body_rates":
+            if not self._valid_rate_packet(action.get("packet")):
+                raise ValueError("Invalid or disabled simulated body-rate packet")
+            message = mav.MAVLink_set_attitude_target_message(**action["packet"])
         else:
             parameters = [0.] * 7
             if action["kind"] == "offboard":
@@ -336,7 +389,8 @@ def json_state(state):
     return sanitize(asdict(state))
 
 
-def operate(config, settings, *, execute=False, seconds=5., output=None):
+def operate(config, settings, *, execute=False, seconds=5., output=None, mission=None, before_step=None):
+    """Run the shared flight lifecycle with one explicitly pinned route extension."""
     if type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 30:
         raise ValueError("Read-only check duration must be in (0,30] seconds")
     if execute and (not config["execution_enabled"] or output is None):
@@ -345,26 +399,64 @@ def operate(config, settings, *, execute=False, seconds=5., output=None):
         raise ValueError("Ground reference and battery limit must be configured")
     if output is not None and Path(output).exists():
         raise FileExistsError(output)
+    visual = config.get("visual")
+    reference = config.get("reference")
+    rate_response = config.get("rate_response")
+    if sum(value is not None for value in (visual, reference, rate_response)) > 1:
+        raise ValueError("Only one mission route extension may be selected")
+    if visual is not None:
+        if (not execute or not isinstance(mission, Mission) or mission.config != settings
+                or not callable(before_step)):
+            raise ValueError("Visual execution requires its mission and input hook")
+    elif reference is not None:
+        if (not execute or not isinstance(mission, Mission) or mission.config != settings
+                or before_step is not None or not callable(getattr(mission, "observe", None))):
+            raise ValueError("Reference execution requires its pinned mission and native state input")
+    elif rate_response is not None:
+        if (not execute or not isinstance(mission, Mission) or mission.config != settings or
+                before_step is not None or not callable(getattr(mission, "diagnostic", None))):
+            raise ValueError("Rate response execution requires its explicit diagnostic mission")
+    elif mission is not None or before_step is not None:
+        raise ValueError("Custom mission hooks require an explicit route configuration")
     profile = config.get("admission")
     if execute or profile is not None:
-        validate_profile(profile, settings)
+        if rate_response is not None:
+            validate_profile(profile, settings, rate_response=rate_response)
+        elif reference is not None:
+            validate_profile(profile, settings, reference=reference)
+        elif visual is not None:
+            validate_profile(profile, settings, visual=visual)
+        else:
+            validate_profile(profile, settings)
     if output is not None:
         output = Path(output)
         output.mkdir(parents=True, exist_ok=False)
-    mission = Mission(settings) if execute else None
-    source_hashes = runner_source_hashes()
+    if mission is None and execute:
+        mission = Mission(settings)
+    source_hashes = (runner_source_hashes(rate_response=True) if rate_response is not None else
+                     runner_source_hashes(reference=True) if reference is not None else
+                     runner_source_hashes(visual=True) if visual is not None else runner_source_hashes())
     started, samples = time.monotonic(), 0
     trace = (output / "trace.jsonl").open("x") if output else None
     recorded_bytes = 0
     result, interrupted, admitted = {}, False, False
+    input_status = None
     identity = {"status": "NOT_CONFIGURED", "errors": ["identity_profile_missing"]}
     try:
-        with FlightLink(config["link"], settings, execute=execute, admission=profile) as link:
+        reference_link = ({} if reference is None else dict(timesync=reference["timesync"],
+                          rate_thrust_limit_rad_s=mission.rate_thrust_limit_rad_s))
+        if rate_response is not None:
+            reference_link = dict(rate_thrust_limit_rad_s=mission.rate_thrust_limit_rad_s)
+        with FlightLink(config["link"], settings, execute=execute, admission=profile, **reference_link) as link:
             while True:
                 try:
                     cycle = time.monotonic()
                     link.poll()
                     state = link.state()
+                    if reference is not None:
+                        mission.observe(link.status(), time.monotonic_ns())
+                    if before_step is not None:
+                        input_status = before_step()
                     now = time.monotonic()
                     stable_since = mission.stable_since if mission else None
                     link.request_identity(now)
@@ -384,11 +476,23 @@ def operate(config, settings, *, execute=False, seconds=5., output=None):
                     for action in actions:
                         link.dispatch(action, time.monotonic())
                     if trace:
-                        record = json.dumps({"elapsed_s": now - started, "evaluated_monotonic_s": now,
-                                             "settle_started_monotonic_s": stable_since,
-                                             "phase": mission.phase if mission else "CHECK",
-                                             "state": json_state(state), "actions": actions,
-                                             "identity_status": identity["status"]}, allow_nan=False) + "\n"
+                        sample = {"elapsed_s": now - started, "evaluated_monotonic_s": now,
+                                  "settle_started_monotonic_s": stable_since,
+                                  "phase": mission.phase if mission else "CHECK",
+                                  "state": json_state(state), "actions": actions,
+                                  "identity_status": identity["status"]}
+                        if before_step is not None:
+                            sample.update(visual_observation=input_status["observation"],
+                                          visual_input={key: value for key, value in input_status.items() if key != "observation"},
+                                          yaw_setpoint_rad=mission.yaw, reference_ned_m=mission.reference,
+                                          goal_ned_m=mission.goal)
+                        if reference is not None:
+                            sample.update(reference_observation=mission.diagnostic(),
+                                          reference_ned_m=mission.reference, goal_ned_m=mission.goal)
+                        if rate_response is not None:
+                            sample.update(rate_response_observation=mission.diagnostic(),
+                                          reference_ned_m=mission.reference, goal_ned_m=mission.goal)
+                        record = json.dumps(sample, allow_nan=False) + "\n"
                         recorded_bytes += len(record.encode())
                         if recorded_bytes > 8 * 1024 * 1024:
                             raise ValueError("Trace capacity exceeded")
@@ -444,6 +548,16 @@ def operate(config, settings, *, execute=False, seconds=5., output=None):
                   identity_admission=identity,
                   firmware_identity=identity.get("firmware", "NOT_CAPTURED"),
                   parameter_snapshot=identity.get("parameters", "NOT_CAPTURED"))
+    if before_step is not None:
+        result["visual"] = input_status
+    if reference is not None:
+        result["reference"] = mission.summary()
+        if not result["reference"]["sources_unchanged"]:
+            result.update(passed=False, reason="reference_source_changed_during_run")
+    if rate_response is not None:
+        result["rate_response"] = mission.summary()
+        if not result["rate_response"]["sources_unchanged"]:
+            result.update(passed=False, reason="rate_response_source_changed_during_run")
     if output:
         (output / "summary.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n")
     return result

@@ -129,9 +129,12 @@ class Reference:
         values = np.empty((4, len(elapsed)))
         for selected, segment, offset in ((elapsed <= first.duration, first, 0.),
                                           (elapsed > first.duration, second, first.duration)):
+            if not np.any(selected):
+                continue
             t = np.clip((elapsed[selected]-offset)/segment.duration, 0., 1.)
+            powers = t[:, None] ** np.arange(8)
             values[:, selected] = np.asarray([
-                ((t[:, None] ** np.arange(8-order)*weights) @ segment.c[order:]).ravel()
+                ((powers[:, :8-order]*weights) @ segment.c[order:]).ravel()
                 / segment.duration**order for order, weights in enumerate(_SEPTIC_DERIVATIVES)])
         tail = np.maximum(elapsed-first.duration-second.duration, 0.)
         values[0] += tail*values[1]+.5*tail**2*values[2]
@@ -162,8 +165,9 @@ class Reference:
         elapsed = np.asarray(times) - self.start
         duration = self.trajectory.duration
         t = np.clip(elapsed/duration, 0., 1.)
+        powers = t[:, None] ** np.arange(8)
         values = np.asarray([
-            (t[:, None] ** np.arange(8-order) * weights) @ self.trajectory.c[order:] / duration**order
+            (powers[:, :8-order] * weights) @ self.trajectory.c[order:] / duration**order
             for order, weights in enumerate(_SEPTIC_DERIVATIVES)
         ])
         tail = np.maximum(elapsed-duration, 0.)[:, None]
@@ -418,7 +422,8 @@ def coordinate_braking(candidate, start, end, normal, config):
     p0, v0, a0, j0 = start
     braking = config['forward_braking_s']
     first_duration = candidate.trajectory.duration-braking
-    if first_duration <= 0. or np.linalg.norm(a0)+np.linalg.norm(j0) > 1e-8:
+    if first_duration <= 0. or (not config.get('moving_braking_boundary', False)
+                              and np.linalg.norm(a0)+np.linalg.norm(j0) > 1e-8):
         raise ValueError('FORWARD_BRAKING_BOUNDARY')
     axis = -unit(np.r_[normal[:2], 0.])
     start_x, initial_speed = float(p0@axis), float(v0@axis)
@@ -430,7 +435,9 @@ def coordinate_braking(candidate, start, end, normal, config):
         config.get('braking_forward_waypoint', [0., 0., 0., 0.]))
     boundary = lambda values: tuple(np.asarray([value]) for value in values)
     candidate = replace(candidate, forward_axis=axis, forward_segments=(
-        Septic(boundary((start_x, initial_speed, 0., 0.)),
+        Septic(boundary((start_x, initial_speed,
+                        float(a0@axis) if config.get('moving_braking_boundary', False) else 0.,
+                        float(j0@axis) if config.get('moving_braking_boundary', False) else 0.)),
                boundary(middle), first_duration),
         Septic(boundary(middle),
                boundary((end_x, end_speed, end_acceleration, end_jerk)), braking)))
@@ -443,23 +450,38 @@ def coordinate_braking(candidate, start, end, normal, config):
     return candidate
 
 
-def _plan_profile(obs, config, geometry, tracker, previous, activation, *, release=None,
-                  diagnostics=None, profile_id='default'):
+def _profile_boundary(obs, config, geometry, previous):
+    """Duration-independent boundaries for one unchanged handover opportunity."""
     state, target = obs.vehicle, obs.target
-    if activation is None and config.get('check_initial_rate_demand', False):
-        activation = tracker.expected_activation
     zeros = np.zeros(3)
+    parent = None if previous is None else previous.at(state.timestamp)
     p0, v0 = (nominal_start(target, config)
               if previous is None and not config.get('initialize_reference_from_estimate', False)
               else (state.position, state.velocity))
-    a0, j0 = (zeros, zeros) if previous is None else previous.at(state.timestamp)[2:]
+    if (previous is not None and config.get('green_guidance', {}).get('inverse_arrival')
+            and not config.get('green_guidance', {}).get('state_conditioned')):
+        p0, v0 = parent[:2]
+    a0, j0 = (zeros, zeros) if parent is None else parent[2:]
     endpoint, end_velocity, end_accel, frame = geometry.terminal(target, config)
     alignment = config['contact_alignment_s']
     end = (endpoint - alignment*end_velocity + .5*alignment**2*end_accel,
            end_velocity - alignment*end_accel, end_accel, zeros)
+    return (p0, v0, a0, j0), end, frame
+
+
+def _plan_profile(obs, config, geometry, tracker, previous, activation, *, release=None,
+                  diagnostics=None, profile_id='default', prepared_boundary=None,
+                  candidate_factory=None, reference_observer=None):
+    state, target = obs.vehicle, obs.target
+    if activation is None and config.get('check_initial_rate_demand', False):
+        activation = tracker.expected_activation
+    start, end, frame = (_profile_boundary(obs, config, geometry, previous)
+                         if prepared_boundary is None else prepared_boundary)
+    p0, v0, a0, j0 = start
+    alignment = config['contact_alignment_s']
     durations = config['plan_durations_s']
     blends = (0.,)
-    if previous is not None:
+    if previous is not None and candidate_factory is None:
         remaining = previous.end - state.timestamp
         durations = ([remaining + offset for offset in (0., .10, .20, .30)]
                      if previous.contact_preview is not None else durations)
@@ -470,29 +492,51 @@ def _plan_profile(obs, config, geometry, tracker, previous, activation, *, relea
                            rejection='BLEND_WINDOW', feasible=False)
             if diagnostics is not None:
                 diagnostics.append(attempt)
-            if duration-alignment <= blend or (previous is not None and previous.contact_preview is not None and remaining-previous.aligned < blend):
+            # The legacy weighted blend owns its historical remaining-time
+            # schedule. An explicit factory owns its timing (e.g. Direct C3's
+            # one-tick parent prefix); do not silently expand a finite descriptor
+            # into four other durations or impose a nonexistent weighted blend.
+            if duration-alignment <= blend or (candidate_factory is None and previous is not None
+                    and previous.contact_preview is not None and remaining-previous.aligned < blend):
                 continue
-            candidate = Reference(Septic((p0, v0, a0, j0), end, duration-alignment),
-                                  state.timestamp, previous, blend, alignment,
-                                  blend_delay_s=tracker.dt if previous is not None and config.get('command_continuous_splice') else 0.)
+            if candidate_factory is None:
+                candidate = Reference(Septic((p0, v0, a0, j0), end, duration-alignment),
+                                      state.timestamp, previous, blend, alignment,
+                                      blend_delay_s=tracker.dt if previous is not None and config.get('command_continuous_splice') else 0.)
+            else:
+                try:
+                    candidate = candidate_factory(obs, config, geometry, tracker, previous, duration, blend)
+                except ValueError as error:
+                    attempt['rejection'] = str(error)
+                    continue
             braking = config.get('forward_braking_s')
-            if braking is not None:
+            if braking is not None and candidate_factory is None:
                 try:
                     candidate = coordinate_braking(candidate, (p0, v0, a0, j0), end, target.normal, config)
                 except ValueError:
                     attempt['rejection'] = 'FORWARD_BRAKING_BOUNDARY'
                     continue
                 axis = candidate.forward_axis
+            elif braking is not None:
+                axis = candidate.forward_axis
+            if reference_observer is not None:
+                reference_observer(candidate)
             ticks = int(np.ceil(duration / tracker.dt))
             times = state.timestamp + np.linspace(0., duration, ticks+1)
             pos, vel, acc, jerk = candidate.samples(times)
-            if braking is not None and (np.max(acc@axis) > .01 or
-                    np.max(vel@axis-np.minimum.accumulate(vel@axis)) > .001):
-                attempt.update(maximum_forward_acceleration_m_s2=float(np.max(acc@axis)),
-                               intermediate_forward_speed_m_s=float(candidate.forward_segments[1].c[1, 0]
-                                   / candidate.forward_segments[1].duration))
-                attempt['rejection'] = 'FORWARD_REACCELERATION'
-                continue
+            if (braking is not None or config.get('green_guidance', {}).get(
+                    'contact_feedback', {}).get('forward_policy') is not None):
+                from .planning_policy import forward_policy
+                policy = forward_policy(candidate, vel, acc, config)
+                attempt['forward_policy'] = policy
+                attempt['maximum_forward_acceleration_m_s2'] = policy['maximum_forward_acceleration_m_s2']
+                if not policy['passed']:
+                    segments = getattr(candidate, 'forward_segments', None)
+                    if segments is not None and len(segments) > 1:
+                        attempt['intermediate_forward_speed_m_s'] = float(
+                            segments[1].c[1, 0]/segments[1].duration)
+                    attempt['rejection'] = policy['reason']
+                    continue
             if config.get('guidance'):
                 lower, upper = np.asarray(config['flight_box_relative_m'])+target.position
                 if np.any(pos < lower) or np.any(pos > upper):
@@ -528,9 +572,13 @@ def _plan_profile(obs, config, geometry, tracker, previous, activation, *, relea
     return None
 
 
-def _requested_force(state, ref):
+def _requested_force(state, ref, gains=(6., 4.)):
     pos, vel, acc, _ = ref
-    requested = acc + 6.*(pos-state.position) + 4.*(vel-state.velocity) + GRAVITY
+    requested = acc + gains[0]*(pos-state.position) + gains[1]*(vel-state.velocity) + GRAVITY
+    return _bounded_requested_force(requested)
+
+
+def _bounded_requested_force(requested):
     requested[2] = np.clip(requested[2], 4., 16.)
     horizontal = np.linalg.norm(requested[:2])
     if horizontal > requested[2] * .8:
@@ -556,20 +604,28 @@ def feedback(state, ref, mass, max_collective, config):
     )
 
 
+def _cross3(a, b):
+    """Cross products of known trailing 3-vectors, preserving leading broadcast."""
+    a, b = np.asarray(a), np.asarray(b)
+    return np.stack((a[..., 1]*b[..., 2]-a[..., 2]*b[..., 1],
+                     a[..., 2]*b[..., 0]-a[..., 0]*b[..., 2],
+                     a[..., 0]*b[..., 1]-a[..., 1]*b[..., 0]), axis=-1)
+
+
 def _reference_attitude_and_rate(acceleration, jerk):
     """Differentiate the thrust-aligned frame in world axes, optionally batched."""
     force = acceleration + GRAVITY
     length = np.linalg.norm(force, axis=-1, keepdims=True)
     z = force / length
-    y_raw = np.cross(z, [1., 0., 0.])
+    y_raw = _cross3(z, [1., 0., 0.])
     y_length = np.linalg.norm(y_raw, axis=-1, keepdims=True)
     y = y_raw / y_length
-    x = np.cross(y, z)
+    x = _cross3(y, z)
     z_dot = (jerk - z * np.sum(z*jerk, axis=-1, keepdims=True)) / length
-    y_raw_dot = np.cross(z_dot, [1., 0., 0.])
+    y_raw_dot = _cross3(z_dot, [1., 0., 0.])
     y_dot = (y_raw_dot - y*np.sum(y*y_raw_dot, axis=-1, keepdims=True)) / y_length
-    x_dot = np.cross(y_dot, z) + np.cross(y, z_dot)
-    rate = .5 * (np.cross(x, x_dot) + np.cross(y, y_dot) + np.cross(z, z_dot))
+    x_dot = _cross3(y_dot, z) + _cross3(y, z_dot)
+    rate = .5 * (_cross3(x, x_dot) + _cross3(y, y_dot) + _cross3(z, z_dot))
     return np.stack((x, y, z), axis=-1), rate
 
 
@@ -580,6 +636,25 @@ def _reference_angular_velocity(acceleration, jerk):
 def _limit_norm(vector, limit):
     norm = np.linalg.norm(vector)
     return vector * (limit / norm) if norm > limit else vector
+
+
+class LocalRecoveryReference:
+    """Current recovery tuple and its local one-tick Taylor continuation.
+
+    This supplies the tracker's lookahead without claiming a global recovery
+    path or future clearance. The caller still selects each tuple through the
+    existing clearance gate.
+    """
+
+    def __init__(self, now, values):
+        self.now = now
+        self.values = tuple(np.asarray(value).copy() for value in values)
+
+    def at(self, when):
+        p, v, a, j = self.values
+        dt = when-self.now
+        return (p+dt*v+.5*dt**2*a+dt**3*j/6.,
+                v+dt*a+.5*dt**2*j, a+dt*j, j.copy())
 
 
 class ApproachTracker:
@@ -596,6 +671,19 @@ class ApproachTracker:
         self.correction_limit = config['controller_rate_limit_rad_s']
         self.reference_rate = np.zeros(3)
         self.reference_rate_step = self.dt * self.rate_gain * self.rate_limit
+        self.translation_gains = np.asarray([
+            config.get('approach_position_gain_per_s2', 6.),
+            config.get('approach_velocity_gain_per_s', 4.)], dtype=float)
+        if not np.isfinite(self.translation_gains).all() or np.any(self.translation_gains <= 0.):
+            raise ValueError('INVALID_APPROACH_TRANSLATION_GAINS')
+        normal_gains = config.get('terminal_normal_tracking_gains')
+        self.normal_feedback_gains = (None if normal_gains is None else
+            np.asarray([normal_gains['kp'], normal_gains['kv']], dtype=float))
+        if self.normal_feedback_gains is not None and (
+                not np.isfinite(self.normal_feedback_gains).all() or np.any(self.normal_feedback_gains <= 0.)):
+            raise ValueError('INVALID_TERMINAL_NORMAL_TRACKING_GAINS')
+        self.normal_feedback_axis = None
+        self.normal_feedback_active = False
         tau = np.asarray(metadata['motor_time_constant_s'])
         self.activation_decay = np.exp(-self.dt / tau)
         # Invert the predicted motor state over three control ticks, avoiding
@@ -609,12 +697,65 @@ class ApproachTracker:
         decay = self.activation_decay ** (lead / self.dt)
         return decay*self.expected_activation + (1.-decay)*held_command
 
-    def reference_demand(self, times, force, rotation, rate, state, activation):
-        """Bound angular and nominal rotor demand under the existing tracker model."""
+    def reference_demand(self, times, force, rotation, rate, state, activation, *, diagnostic=None):
+        """Bound original angular/motor demand; optionally explain its rejection.
+
+        Diagnostics retain the original short-circuit order and raw model demand.
+        They are neither issued commands nor measured actuator saturation.
+        """
+        def record(name, failed, **values):
+            diagnostic['gates'][name] = dict(status='FAIL' if failed else 'PASS', **values)
+            if failed:
+                diagnostic.update(status='FAIL', first_failed_gate=name)
+
+        def angular_values(values, limit, *, interval=False):
+            failing = np.flatnonzero(values > limit)
+            first = None if not len(failing) else int(failing[0])
+            violation = None if first is None else dict(sample_index=first,
+                time_s=float(times[first]), value=float(values[first]))
+            if interval and violation is not None:
+                violation.update(interval_start_s=float(times[first]), interval_end_s=float(times[first+1]))
+            peak_index = int(np.argmax(values))
+            return dict(peak=float(values[peak_index]), limit=float(limit),
+                margin=float(limit-values[peak_index]), peak_time_s=float(times[peak_index]),
+                first_violation=violation, time_semantics=(
+                    'FINITE_DIFFERENCE_INTERVAL_START' if interval else 'SAMPLED_REFERENCE_TIME'),
+                vector_frame='WORLD')
+
+        def motor_values(values, limit, *, lower=False):
+            failing = np.argwhere(values < limit if lower else values > limit)
+            first = None if not len(failing) else failing[0]
+            violation = None
+            if first is not None:
+                row, rotor = map(int, first)
+                violation = dict(time_s=float(times[row]), sample_index=row, rotor_index=rotor,
+                    raw_command_N=float(command[row,rotor]), desired_force_N=float(desired[row,rotor]),
+                    prior_activation_N=float(prior[row,rotor]))
+            extreme = float(np.min(values) if lower else np.max(values))
+            return dict(limit_N=float(limit), extreme_N=extreme,
+                margin_N=float(extreme-limit if lower else limit-extreme), first_violation=violation,
+                time_semantics='MODEL_MOTOR_COMMAND_AT_REFERENCE_SAMPLE',
+                evidence='UNCLIPPED_NOMINAL_MODEL_NOT_ISSUED_COMMAND_OR_ACTUAL_SATURATION')
+
+        if diagnostic is not None:
+            diagnostic.clear()
+            diagnostic.update(status='NOT_RUN', first_failed_gate=None,
+                gates={name:dict(status='NOT_RUN') for name in (
+                    'REFERENCE_RATE', 'REFERENCE_ALPHA', 'MOTOR_LOWER', 'MOTOR_UPPER')})
         world_alpha = np.diff(rate, axis=0) / np.diff(times)[:, None]
         peak_rate = np.linalg.norm(rate, axis=1).max()
         peak_alpha = np.linalg.norm(world_alpha, axis=1).max()
-        if peak_rate > self.rate_limit or peak_alpha > self.rate_gain*self.rate_limit:
+        failed = peak_rate > self.rate_limit
+        if diagnostic is not None:
+            record('REFERENCE_RATE', failed, unit='rad/s',
+                **angular_values(np.linalg.norm(rate,axis=1),self.rate_limit))
+        if failed:
+            return None
+        failed = peak_alpha > self.rate_gain*self.rate_limit
+        if diagnostic is not None:
+            record('REFERENCE_ALPHA', failed, unit='rad/s^2',
+                **angular_values(np.linalg.norm(world_alpha,axis=1),self.rate_gain*self.rate_limit,interval=True))
+        if failed:
             return None
         body_from_world = rotation[:-1].transpose(0, 2, 1)
         omega = (body_from_world @ rate[:-1, :, None]).squeeze(-1)
@@ -628,6 +769,11 @@ class ApproachTracker:
             angular_acceleration = state.rotation.T @ world_alpha[0] + self.rate_gain*(desired-actual)
             torque[0] = angular_acceleration*self.inertia + np.cross(actual, actual*self.inertia)
             thrust[0] = self.mass * (force[0] @ state.rotation[:, 2])
+            if diagnostic is not None:
+                diagnostic['first_tick_correction'] = dict(
+                    actual_body_rate_rad_s=actual.tolist(), desired_body_rate_rad_s=desired.tolist(),
+                    angular_acceleration_body_rad_s2=angular_acceleration.tolist(),
+                    torque_body_N_m=torque[0].tolist(), thrust_N=float(thrust[0]))
         desired = np.column_stack((thrust, torque)) @ self.inverse_mixer.T
         last = self.expected_activation if activation is None else activation
         # In the unsaturated controller, the lead command and first-order
@@ -639,15 +785,48 @@ class ApproachTracker:
         ])
         prior = np.vstack((last, after[:-1]))
         command = prior + self.inverse_horizon_weight * (desired-prior)
-        if command.min() < 0. or command.max() > self.maximum:
+        if diagnostic is not None:
+            diagnostic['initial_activation_N'] = np.asarray(last).tolist()
+            diagnostic['initial_activation_source'] = ('TRACKER_COMMAND_HISTORY' if activation is None
+                                                       else 'CALLER_COMMAND_HISTORY_FORECAST')
+            diagnostic['motor_model'] = 'ORIGINAL_LFILTER_AND_THREE_TICK_INVERSE_LEAD_NO_CLIPPING'
+        failed = command.min() < 0.
+        if diagnostic is not None:
+            record('MOTOR_LOWER', failed, **motor_values(command,0.,lower=True))
+        if failed:
             return None
+        failed = command.max() > self.maximum
+        if diagnostic is not None:
+            record('MOTOR_UPPER', failed, **motor_values(command,self.maximum))
+        if failed:
+            return None
+        if diagnostic is not None:
+            diagnostic['status'] = 'PASS'
         return dict(peak_reference_rate_rad_s=float(peak_rate), peak_reference_alpha_rad_s2=float(peak_alpha),
                     minimum_predicted_motor_command_N=float(command.min()),
                     maximum_predicted_motor_command_N=float(command.max()))
 
-    def command(self, state, reference, now):
+    def command(self, state, reference, now, *, translation_gains=None, force_bias_m_s2=None):
         ref = reference.at(now)
-        desired_force = _requested_force(state, ref)
+        gains = self.translation_gains if translation_gains is None else translation_gains
+        force_ref = ref
+        if force_bias_m_s2 is not None:
+            bias = np.asarray(force_bias_m_s2)
+            if bias.shape != (3,) or not np.isfinite(bias).all():
+                raise ValueError('INVALID_TRACKER_FORCE_BIAS')
+            # Feedback bias enters before the original force caps. Nominal
+            # angular feedforward still uses the exact reference derivatives.
+            force_ref = (*ref[:2], ref[2]+bias, ref[3])
+        desired_force = _requested_force(state, force_ref, gains)
+        if self.normal_feedback_active and self.normal_feedback_gains is not None:
+            if self.normal_feedback_axis is None:
+                raise ValueError('TERMINAL_NORMAL_FEEDBACK_AXIS_UNAVAILABLE')
+            p, v, _, _ = ref
+            delta = ((self.normal_feedback_gains[0]-gains[0])*(p-state.position)
+                     +(self.normal_feedback_gains[1]-gains[1])*(v-state.velocity))
+            normal = self.normal_feedback_axis
+            # Preserve the demonstrated cap → normal correction → cap order.
+            desired_force = _bounded_requested_force(desired_force+normal*(delta@normal))
         desired = oriented_frame(desired_force, [1., 0., 0.])
         attitude_error = Rotation.from_matrix(state.rotation.T @ desired).as_rotvec()
         # Bound the response even when the commanded reference leaves its
@@ -690,20 +869,25 @@ class ApproachTracker:
         return self.motor_lead(desired)
 
 
-def recovery_reference(state, normal, since, initial_velocity):
+def recovery_reference(state, normal, since, initial_velocity, *, initialization_elapsed=None,
+                       retreat_speed_m_s=.30):
     """Use velocity first, without a post-contact position anchor."""
     retreat = np.r_[normal[:2], 0.]
     retreat /= np.linalg.norm(retreat)
-    desired_velocity = .30 * retreat * np.clip((1.20 - since) / .45, 0., 1.)
+    desired_velocity = retreat_speed_m_s * retreat * np.clip((1.20 - since) / .45, 0., 1.)
     desired_velocity[2] = .08 * np.clip((.85 - since) / .35, 0., 1.)
-    fraction = np.clip(since / .30, 0., 1.)
+    # A delayed post-event anchor starts initialization when actually adopted;
+    # the already adopted retreat-target clock remains independent.
+    fraction = np.clip((since if initialization_elapsed is None else initialization_elapsed) / .30, 0., 1.)
     weight = fraction**2 * (3. - 2.*fraction)
     desired_velocity = initial_velocity + weight*(desired_velocity-initial_velocity)
     return state.position, desired_velocity, np.zeros(3), np.zeros(3)
 
 
-def scheduled_recovery_reference(state, normal, elapsed, initial_velocity, normal_accel_m_s2=1.2):
-    position, velocity, acceleration, jerk = recovery_reference(state, normal, elapsed, initial_velocity)
+def scheduled_recovery_reference(state, normal, elapsed, initial_velocity, normal_accel_m_s2=1.2, *,
+                                 retreat_speed_m_s=.30):
+    position, velocity, acceleration, jerk = recovery_reference(
+        state, normal, elapsed, initial_velocity, retreat_speed_m_s=retreat_speed_m_s)
     fraction = np.clip((elapsed-.025)/.065, 0., 1.)
     weight = fraction**2*(3.-2.*fraction)
     normal_acceleration = normal*(9.81*normal[2]+normal_accel_m_s2)-[0., 0., 9.81]
@@ -726,9 +910,12 @@ def leveling_clearance(state, center, normal, geometry, destination=None):
 
 
 def clearance_limited_recovery(state, center, normal, geometry, elapsed, initial_velocity,
-                               previous_weight, dt, required_gap, normal_accel=1.2):
+                               previous_weight, dt, required_gap, normal_accel=1.2, *,
+                               initialization_elapsed=None, retreat_speed_m_s=.30):
     release = scheduled_recovery_reference(state, normal, .025, initial_velocity, normal_accel)
-    recovery = recovery_reference(state, normal, elapsed, initial_velocity)
+    recovery = recovery_reference(state, normal, elapsed, initial_velocity,
+                                  initialization_elapsed=initialization_elapsed,
+                                  retreat_speed_m_s=retreat_speed_m_s)
     maximum = min(1., previous_weight+dt/.065)
     selected, selected_gap = 0., None
     desired = release

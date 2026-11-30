@@ -9,7 +9,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "onboard/python"))
 from runtime_contracts import (SourceIdentity, Timestamp, Status, VehicleState, VIOState,
-    PerceptionMeasurement, TelemetryState, contract_to_dict, contract_from_dict)
+    PerceptionMeasurement, TelemetryState, ClockMapping, SynchronizedTimestamp,
+    timestamp_age, contract_to_dict, contract_from_dict)
 from runtime_state import StateBuilder, ObservationBuilder, CombinedState, ChannelState
 from monitor import HealthState, ModuleHealth, SystemHealth
 
@@ -102,6 +103,95 @@ def test_unmapped_clock_or_epoch_rejected_without_receipt_substitution(domain, e
     assert combined.perception.validity is Status.TIME_INCOMPATIBLE
     assert combined.perception.age_s is None
     assert combined.perception.value.receipt_stamp.timestamp_ns == 1_010_000_000
+
+
+def clock_proof():
+    return ClockMapping(source_clock_epoch="fixture:boot=0", host_clock_epoch="boot0",
+        h0_ns=10_000_000_000, fc_ns=2_000_000_000, h2_ns=10_020_000_000,
+        source_quantum_ns=1_000_000, max_rate_error_ppm=1000,
+        expires_host_ns=11_020_000_000, revision=3, accepted_samples=3)
+
+
+def test_mapped_state_preserves_native_time_and_roundtrips_with_proof():
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fixture:boot=0",
+                                   "px4_odometry_timestamp_sample_us", clock_proof())
+    builder = StateBuilder({name: .1 for name in ("vehicle", "vio", "perception", "telemetry")})
+    assert builder.update("vehicle", vehicle(stamp=native)).accepted
+    combined = builder.snapshot(stamp(10_190_000_000))
+    assert combined.vehicle.validity is Status.VALID
+    assert combined.vehicle.age_s == pytest.approx(.08)
+    assert combined.vehicle.value.stamp is native
+    assert (native.timestamp_ns, native.clock_domain, native.clock_epoch) == (
+        2_100_000_000, "px4_boot", "fixture:boot=0")
+    nominal, lower, upper, error = timestamp_age(native, stamp(10_190_000_000))
+    assert (nominal, lower, upper) == pytest.approx((.08, .067898, .092102))
+    assert error is None
+    observation = ObservationBuilder().build(combined)
+    wire = json.loads(json.dumps(contract_to_dict(observation), allow_nan=False))
+    assert contract_from_dict(wire) == observation
+
+
+@pytest.mark.parametrize("now,status,reason", [
+    (10_120_000_000, Status.TIME_INCOMPATIBLE, "clock_uncertainty_reaches_future"),
+    (10_200_000_000, Status.STALE, "freshness_limit_exceeded"),
+])
+def test_mapping_uncertainty_can_reject_an_otherwise_fresh_nominal_age(now, status, reason):
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fixture:boot=0", "sample", clock_proof())
+    builder = StateBuilder({name: .1 for name in ("vehicle", "vio", "perception", "telemetry")})
+    builder.update("vehicle", vehicle(stamp=native))
+    channel = builder.snapshot(stamp(now)).vehicle
+    assert 0 < channel.age_s < .1
+    assert channel.validity is status and channel.reason == reason
+
+
+def test_clock_bound_includes_quantization_of_sample_and_timesync_response():
+    proof = replace(clock_proof(), h2_ns=10_000_000_000, max_rate_error_ppm=500_000)
+    native = SynchronizedTimestamp(proof.fc_ns, "px4_boot", proof.source_clock_epoch, "sample", proof)
+    now = stamp(10_002_500_000)
+    # Two equal reported readings can be 2 ms apart within their declared
+    # +/-1 ms bounds. At 50% offset growth, the sample may be 3 ms after h0.
+    nominal, lower, upper, error = timestamp_age(native, now)
+    assert (nominal, lower, upper) == pytest.approx((.0025, -.0005, .0055))
+    assert error == "clock_uncertainty_reaches_future"
+    builder = StateBuilder()
+    builder.update("vehicle", vehicle(stamp=native))
+    assert builder.snapshot(now).vehicle.validity is Status.TIME_INCOMPATIBLE
+
+
+@pytest.mark.parametrize("now", [stamp(10_019_000_000), stamp(11_020_000_000),
+                                  stamp(10_190_000_000, epoch="boot1")])
+def test_mapping_requires_current_proof_in_the_same_host_epoch(now):
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fixture:boot=0", "sample", clock_proof())
+    builder = StateBuilder()
+    builder.update("vehicle", vehicle(stamp=native))
+    channel = builder.snapshot(now).vehicle
+    assert channel.validity is Status.TIME_INCOMPATIBLE
+    assert channel.age_s is None
+
+
+def test_source_reset_cannot_reuse_a_previous_clock_mapping():
+    proof = clock_proof()
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fixture:boot=0", "sample", proof)
+    with pytest.raises(ValueError, match="source epoch"):
+        replace(native, clock_epoch="fixture:boot=1")
+    with pytest.raises(ValueError, match="three replies"):
+        replace(proof, accepted_samples=2)
+    builder = StateBuilder()
+    builder.update("vehicle", vehicle(stamp=native))
+    reset = replace(native, timestamp_ns=100_000_000, clock_epoch="fixture:boot=1", mapping=None)
+    assert builder.update("vehicle", vehicle(source=source(epoch=1), stamp=reset)).accepted
+    channel = builder.snapshot(stamp(10_190_000_000)).vehicle
+    assert channel.value.stamp is reset
+    assert channel.validity is Status.TIME_INCOMPATIBLE and channel.age_s is None
+
+
+def test_plain_timestamp_keeps_its_original_v1_wire_shape():
+    original = {"contract_type": "Timestamp", "timestamp_ns": 1_000_000_000,
+                "clock_domain": "linux_monotonic", "clock_epoch": "boot0", "semantic": "acquisition"}
+    assert contract_to_dict(stamp()) == original
+    assert contract_to_dict(contract_from_dict(original)) == original
+    with pytest.raises(ValueError, match="schema fields differ"):
+        contract_from_dict({**original, "mapping": None})
 
 
 def test_latest_buffer_order_source_epoch_and_bound():

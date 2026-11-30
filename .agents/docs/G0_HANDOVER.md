@@ -26,6 +26,59 @@ ancestor; direct truth state and runtime promotion are still rejected.
 Unknown actuator or uncertainty channels remain unknown; passing this interface
 gate does not establish an exact physical branching state or estimator accuracy.
 
+The passive PX4 adapter in `rm27_exchange/px4_handover.py` accepts the original
+typed Onboard VehicleState and host decision. It rechecks immutable TIMESYNC
+expiry and age bounds, then uses the existing frame/clock conversion and schema.
+The receiver registers its consumer world relative to PX4 local NED and declares
+the COM assumption; no map alignment is inferred from flight truth. Original
+nanosecond state/proof/decision remain in `rm27.g0.px4_native`. The caller owns
+recorded-simulation lineage and registry; no motor state, control authority or
+terminal target is synthesized. Initial passive recorded evidence was reference-03: 124 exact ULog joins
+admitted/projected, 26 missing exact joins. The subsequent reference-04 capture
+records all 167 selected native VehicleStates directly (17 neutral, 150 reference);
+all are admitted/projected without ULog reconstruction. Its complete applied-motor
+prefix supports explicitly offline model diagnostics; observer delivery and
+decision-time/target/controller integration are still separate requirements.
+Non-RL native construction is distinct from planning and sensor trust. The actual
+motor prefix is now complete. A passive terminal query still needs a registered
+target and a coherent decision-time planning context. The PX4/direct-motor control
+boundary, original command authority and observer delivery separately limit
+execution/online qualification; they do not by themselves prohibit explicitly
+nominal offline candidate generation. This adapter does not call the search.
+
+`handover_consumers.project_px4_decision_values(snapshot, registry, decision=...)`
+now provides an explicitly **PREDICTED, untrusted passive view** on the original
+host decision clock. The admitted Snapshot remains ESTIMATED at acquisition;
+its single-sample native clock registration is never extended into the future.
+The adapter rechecks original native values, source, frame, proof and the exact
+recorded decision before applying constant velocity/body rate within the original
+90 ms limit. Original delivery is unknown; `delivery_s` means availability by the
+recorded selection, not a measured delivery time. Covariance, physical prediction
+error and control authority remain unknown/unestablished. Existing estimated and
+native projections retain their scopes.
+
+The [integrated reference-04 diagnosis](../../artifacts/autonomy-reference-04/capture_diagnosis.json)
+verifies all 167 decision views, with 150 matching the mission's recorded derived
+values to at most 3.55e-15 numerical roundoff. This is software/data equivalence,
+not prediction accuracy. The [compact snapshots and views](../../artifacts/autonomy-reference-04/passive_handover.jsonl.gz)
+retain source references; no terminal target or planner execution is fabricated.
+
+`px4_planning_inputs.prepare_px4_planning_inputs` now binds one capture's actual
+selected state, parent polynomial and applied motor prefix into the existing
+Non-RL input types. The derived planning clock is explicitly the saved-reference
+clock; native evidence stays unchanged. It rejects overlapping application
+intervals instead of inventing a scalar motor state. A prefix with a preceding
+scene actuator is supported without confusing HIL channel order with actuator IDs.
+The original nominal controller and actual PX4 controller differences remain in
+provenance; no query or execution is implicit.
+
+`px4_planning_scene.attach_native_scene` requires the same capture's native field,
+registered plate geometry and receiver frame. It reuses shared Sim's compiled-model
+clearance API and reproduces the original corridor selection: the active +X target
+has 17 mapped surfaces plus eight backings; 16 opposite-side surfaces are proven
+outside the captured region. A flat capture cannot gain a target by this API.
+Static geometry has unknown survey covariance and is separate from visual sensing.
+
 `HandoverProtocol` implements REQUEST, ACCEPT/ADJUST/ABORT and ACK/TIMEOUT.
 ADJUST requires a validated replacement reference. ACK must echo the same
 boundary and accepted reference; a different boundary requires a new request.

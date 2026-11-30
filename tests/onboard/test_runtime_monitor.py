@@ -28,6 +28,10 @@ def recorded_monitor(tmp_path, request):
             address = probe.getsockname()
         config.update(camera=None, duration_s=20, status_interval_s=.25,
                       telemetry=dict(bind=address, peer=peer.getsockname(), system=22, ttl_s=.5))
+        if getattr(request, "param", None) == "timesync_reset":
+            config["telemetry"].update(allow_tx=["TIMESYNC"], timesync=dict(
+                request_interval_s=.05, max_rtt_s=.04, valid_for_s=3.,
+                source_quantum_ns=1000, max_rate_error_ppm=1000))
         config_path = tmp_path / "monitor.json"
         config_path.write_text(json.dumps(config))
         out = tmp_path / "run"
@@ -110,6 +114,66 @@ def test_recorded_runtime_loopback_health_receive_only_and_replay(recorded_monit
     assert first == cli(command, "replay-events", out)
     assert first
     assert before == {path.name: path.read_bytes() for path in out.iterdir() if path.is_file()}
+
+
+@pytest.mark.parametrize("recorded_monitor", ["timesync_reset"], indirect=True)
+def test_system_time_reset_clears_mapped_vehicle_when_no_new_pose_arrives(recorded_monitor):
+    process, peer, out, command = recorded_monitor
+    address = tuple(json.loads((out / "effective-config.json").read_text())["telemetry"]["bind"])
+    encoder = mav.MAVLink(None, srcSystem=22, srcComponent=1)
+    parser = mav.MAVLink(None)
+    peer.settimeout(.005)
+    origin = time.monotonic_ns() - 2_000_000_000
+    flags = (mav.ESTIMATOR_ATTITUDE | mav.ESTIMATOR_VELOCITY_HORIZ | mav.ESTIMATOR_VELOCITY_VERT |
+             mav.ESTIMATOR_POS_HORIZ_REL | mav.ESTIMATOR_POS_VERT_ABS | mav.ESTIMATOR_PRED_POS_HORIZ_REL)
+
+    def send(message):
+        peer.sendto(message.pack(encoder), address)
+        encoder.seq = (encoder.seq + 1) & 255
+
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        boot_ns = time.monotonic_ns() - origin
+        sample_us = (boot_ns - 30_000_000) // 1000
+        send(mav.MAVLink_heartbeat_message(2, mav.MAV_AUTOPILOT_PX4, 0, 0, 0, 3))
+        send(mav.MAVLink_system_time_message(0, boot_ns // 1_000_000))
+        send(mav.MAVLink_odometry_message(sample_us, mav.MAV_FRAME_LOCAL_NED, mav.MAV_FRAME_LOCAL_NED,
+            1., 2., -1., [1., 0., 0., 0.], 0., 0., 0., 0., 0., 0.,
+            [float("nan")] * 21, [float("nan")] * 21, 0, mav.MAV_ESTIMATOR_TYPE_AUTOPILOT, 0))
+        send(mav.MAVLink_estimator_status_message(sample_us, flags, 0., 0., 0., 0., 0., 0., .1, .1))
+        try:
+            data, _ = peer.recvfrom(2048)
+        except socket.timeout:
+            pass
+        else:
+            for message in parser.parse_buffer(data) or ():
+                if message.get_type() == "TIMESYNC" and message.tc1 == 0:
+                    send(mav.MAVLink_timesync_message(time.monotonic_ns() - origin, message.ts1))
+        state = json.loads((out / "status.json").read_text())
+        if state["runtime"]["observation"]["validity_mask"]["vehicle"]:
+            break
+        assert process.poll() is None
+    else:
+        pytest.fail("Loopback monitor did not establish a mapped vehicle within five seconds")
+    previous = contract_from_dict(state["runtime"]["combined_state"]).vehicle.value
+    assert previous.stamp.mapping is not None and previous.source.epoch == 0
+    send(mav.MAVLink_system_time_message(0, 1))
+    deadline = time.monotonic() + 2
+    while time.monotonic() < deadline:
+        send(mav.MAVLink_heartbeat_message(2, mav.MAV_AUTOPILOT_PX4, 0, 0, 0, 3))
+        state = json.loads((out / "status.json").read_text())
+        if state["telemetry"]["epoch"] == 1:
+            break
+        time.sleep(.01)
+    assert state["telemetry"]["epoch"] == 1 and state["telemetry"]["link"] == "LIVE"
+    assert state["telemetry"]["fields"]["ODOMETRY"]["fc_boot_us"] is None
+    combined = contract_from_dict(state["runtime"]["combined_state"])
+    assert combined.stamp.timestamp_ns < previous.stamp.mapping.expires_host_ns
+    assert combined.vehicle.value is None and not state["runtime"]["observation"]["validity_mask"]["vehicle"]
+    cli(command, "stop", out)
+    process.wait(timeout=4)
+    assert process.returncode == 0
+    assert cli(command, "replay-events", out)["derived_recomputed"]
 
 
 def test_runtime_status_on_stalled_process_is_read_only(recorded_monitor):

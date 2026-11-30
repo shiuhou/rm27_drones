@@ -79,11 +79,63 @@ class FlightState:
     battery_v: float = 0.
     epoch: int = 0
     receipts: dict = field(default_factory=dict)
+    heartbeat_base_mode: int = None
 
 
 def fresh(state, channel, now, limit):
     stamp = state.receipts.get(channel)
     return stamp is not None and math.isfinite(stamp) and 0 <= now - stamp <= limit
+
+
+class RateHandover:
+    """Pinned PX4 controller-release status from HEARTBEAT, not a command ACK."""
+
+    def __init__(self, settings, state, now):
+        self.heartbeat_ttl_s = settings.heartbeat_ttl_s
+        # PX4 nominally publishes control mode every 500 ms; this profile has 5 Hz
+        # HEARTBEAT. The extra 300 ms bounds scheduling/receipt, not success.
+        self.timeout_s = min(settings.command_timeout_s, 1.)
+        self.baseline = self._heartbeat(state, now)
+        if not self.baseline["base_mode"] & 16:
+            raise ValueError("rate_handover_requires_attitude_control_baseline")
+        self.first_rate_issued_s = self.released = None
+
+    def _heartbeat(self, state, now):
+        base = state.heartbeat_base_mode
+        # MAV_MODE_FLAG: CUSTOM=1, AUTO=4, STABILIZE=16, MANUAL=64, ARMED=128.
+        if (state.mode != "OFFBOARD" or not state.armed or type(base) is not int or
+                not 0 <= base <= 255 or base & (1 | 128) != (1 | 128) or base & (4 | 64) or
+                not fresh(state, "heartbeat", now, self.heartbeat_ttl_s)):
+            raise ValueError("rate_handover_heartbeat_invalid")
+        return dict(base_mode=base, epoch=state.epoch, received_monotonic_s=state.receipts["heartbeat"])
+
+    def mark_issued(self, now):
+        if not math.isfinite(now) or now < self.baseline["received_monotonic_s"]:
+            raise ValueError("rate_handover_issue_time_invalid")
+        if self.first_rate_issued_s is None:
+            self.first_rate_issued_s = now
+
+    def check(self, state, now):
+        observed = self._heartbeat(state, now)
+        if observed["epoch"] != self.baseline["epoch"]:
+            raise ValueError("rate_handover_epoch_changed")
+        if self.released is not None:
+            if observed["base_mode"] & 16:
+                raise ValueError("rate_handover_attitude_control_reenabled")
+            return True
+        if self.first_rate_issued_s is None:
+            return False
+        if not 0 <= now - self.first_rate_issued_s <= self.timeout_s:
+            raise ValueError("rate_handover_not_confirmed")
+        if (observed["received_monotonic_s"] <= self.first_rate_issued_s or
+                observed["base_mode"] & 16):
+            return False
+        self.released = dict(observed, evaluated_monotonic_s=now)
+        return True
+
+    def receipt(self):
+        return dict(scope="PINNED_PX4_CONTROLLER_RELEASE_STATUS_NOT_ACK", baseline=self.baseline,
+                    first_rate_issued_s=self.first_rate_issued_s, released=self.released, timeout_s=self.timeout_s)
 
 
 def health_errors(state, now, config, *, preflight=False):
@@ -296,25 +348,33 @@ class Mission:
                 return self.abort("unexpected_disarm", state, now)
             if now - self.entered > self.config.phase_timeout_s:
                 return self.abort("phase_timeout:" + self.phase, state, now)
-            if self.phase in ("TAKEOFF", "FORWARD"):
-                speed = self.config.vertical_speed_m_s if self.phase == "TAKEOFF" else self.config.forward_speed_m_s
-                self.advance_reference(dt, speed, state.position)
-                if self.reference == self.goal and self.near_goal(state):
-                    self.transition("HOLD" if self.phase == "TAKEOFF" else "SETTLE", now)
-            elif self.phase in ("HOLD", "SETTLE"):
-                self.stable_since = (now if self.stable_since is None else self.stable_since) if self.near_goal(state) else None
-                if self.stable_since is not None and now - self.stable_since >= self.config.settle_s:
-                    if self.phase == "HOLD":
-                        self.goal = (self.origin[0] + self.config.distance_m * math.cos(self.yaw),
-                                     self.origin[1] + self.config.distance_m * math.sin(self.yaw), self.goal[2])
-                        self.transition("FORWARD", now)
-                    else:
-                        self.transition("LAND", now)
-                        return [self.setpoint(now), self.command("land", now)]
+            return self.navigate(state, now, dt)
+        return [self.setpoint(now)]
+
+    def begin_route(self, state, now):
+        self.goal = (self.origin[0] + self.config.distance_m * math.cos(self.yaw),
+                     self.origin[1] + self.config.distance_m * math.sin(self.yaw), self.goal[2])
+        self.transition("FORWARD", now)
+
+    def navigate(self, state, now, dt):
+        """Advance the route after the common health and authority checks."""
+        if self.phase in ("TAKEOFF", "FORWARD"):
+            speed = self.config.vertical_speed_m_s if self.phase == "TAKEOFF" else self.config.forward_speed_m_s
+            self.advance_reference(dt, speed, state.position)
+            if self.reference == self.goal and self.near_goal(state):
+                self.transition("HOLD" if self.phase == "TAKEOFF" else "SETTLE", now)
+        elif self.phase in ("HOLD", "SETTLE"):
+            self.stable_since = (now if self.stable_since is None else self.stable_since) if self.near_goal(state) else None
+            if self.stable_since is not None and now - self.stable_since >= self.config.settle_s:
+                if self.phase == "HOLD":
+                    self.begin_route(state, now)
+                else:
+                    self.transition("LAND", now)
+                    return [self.setpoint(now), self.command("land", now)]
         return [self.setpoint(now)]
 
 
-def load_config(path):
+def load_config(path, *, extra_sections=()):
     def unique_pairs(pairs):
         result = {}
         for key, value in pairs:
@@ -324,7 +384,7 @@ def load_config(path):
         return result
 
     config = json.loads(Path(path).read_text(), object_pairs_hook=unique_pairs)
-    if (set(config) - {"admission"} != {"schema_version", "execution_enabled", "link", "mission"} or
+    if (set(config) - {"admission", *extra_sections} != {"schema_version", "execution_enabled", "link", "mission"} or
             type(config["schema_version"]) is not int or config["schema_version"] != 1 or
             type(config["execution_enabled"]) is not bool):
         raise ValueError("Unsupported first-flight configuration")

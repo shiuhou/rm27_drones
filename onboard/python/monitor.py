@@ -304,8 +304,10 @@ def monitor(args, config, config_hash):
     event_writer = (RuntimeEventWriter(args.out, max_bytes=16 * 1024 * 1024, max_events=10000)
                     if getattr(args, "runtime_record", False) or args.command == "record" else None)
     runtime = RuntimeCoordinator(writer=event_writer)
+    telemetry_epoch = None
 
     def update_health():
+        nonlocal telemetry_epoch
         sample_health(
             state, now_ns=time.monotonic_ns(), clock_epoch=clock_epoch,
             vision_configured=vision, vision_available=child is not None and child.poll() is None,
@@ -317,9 +319,17 @@ def monitor(args, config, config_hash):
         runtime_health(state, now_ns=now_ns, clock_epoch=clock_epoch,
                        configured=vision, recording=event_writer is not None,
                        vio_configured=getattr(args, "vio_state", None) is not None)
+        current_epoch = (state.get("telemetry") or {}).get("epoch")
+        if current_epoch is not None:
+            if telemetry_epoch is not None and current_epoch != telemetry_epoch:
+                runtime.reset_channel("vehicle",
+                    Timestamp(now_ns, "linux_monotonic", clock_epoch, "source_reset_observed"),
+                    "telemetry_epoch_changed")
+            telemetry_epoch = current_epoch
         inputs = {"perception": perception_from_monitor(state.get("vision"), clock_epoch),
                   "telemetry": telemetry_from_monitor(state.get("telemetry"), clock_epoch),
-                  "vehicle": vehicle_from_monitor(state.get("telemetry"))}
+                  "vehicle": vehicle_from_monitor(state.get("telemetry"),
+                      host_clock_epoch=clock_epoch if (config.get("telemetry") or {}).get("timesync") else None)}
         vio_path = getattr(args, "vio_state", None)
         if vio_path is not None:
             try:

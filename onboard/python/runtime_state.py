@@ -5,7 +5,7 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional, TYPE_CHECKING
 
 from runtime_contracts import (PerceptionMeasurement, SourceIdentity, Status,
-                               TelemetryState, Timestamp, VehicleState, VIOState)
+                               TelemetryState, Timestamp, VehicleState, VIOState, timestamp_age)
 
 if TYPE_CHECKING:
     from monitor import SystemHealth
@@ -60,12 +60,10 @@ class CombinedState:
             if channel.value is not None:
                 if channel.value.source.kind == "ground_truth":
                     raise ValueError("evaluation ground truth is excluded from combined state")
-                compatible = channel.value.stamp.compatible(self.stamp)
-                expected_age = ((self.stamp.timestamp_ns - channel.value.stamp.timestamp_ns) / 1e9
-                                if compatible else None)
+                expected_age, _, _, error = timestamp_age(channel.value.stamp, self.stamp)
                 if channel.age_s != expected_age:
                     raise ValueError("combined-state age disagrees with source clock")
-                if channel.validity is Status.VALID and not compatible:
+                if channel.validity is Status.VALID and error is not None:
                     raise ValueError("valid combined-state data requires compatible clocks")
 
 
@@ -170,16 +168,14 @@ class StateBuilder:
         value = self._latest.get(name)
         if value is None:
             return ChannelState(None, Status.SOURCE_UNAVAILABLE, None, "no_source_data")
-        if not value.stamp.compatible(now):
-            return ChannelState(value, Status.TIME_INCOMPATIBLE, None, "unmapped_source_clock_or_epoch")
-        age_s = (now.timestamp_ns - value.stamp.timestamp_ns) / 1e9
-        if age_s < 0:
-            return ChannelState(value, Status.TIME_INCOMPATIBLE, age_s, "source_time_in_future")
+        age_s, _, maximum_age_s, error = timestamp_age(value.stamp, now)
+        if error is not None:
+            return ChannelState(value, Status.TIME_INCOMPATIBLE, age_s, error)
         if name in ("vehicle", "vio") and value.frame != self.vehicle_frame:
             return ChannelState(value, Status.INVALID, age_s, "coordinate_frame_incompatible")
         if value.validity is not Status.VALID:
             return ChannelState(value, value.validity, age_s, value.reason or "source_invalid")
-        if age_s > self.ttl_s[name]:
+        if maximum_age_s > self.ttl_s[name]:
             return ChannelState(value, Status.STALE, age_s, "freshness_limit_exceeded")
         return ChannelState(value, Status.VALID, age_s, None)
 

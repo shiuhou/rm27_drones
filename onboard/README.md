@@ -174,8 +174,8 @@ ONB-ARCH-02 的軟體 Gates 與硬體驗證範圍見 ROADMAP 及既有活動 PLA
 
 開發版在既有監看發布週期內產生 `status.json` 的 `runtime` 欄位，包含
 CombinedState、Observation、admission 結果、各來源算法 validity、四個 latest-value
-slot 的深度、組裝耗時及被動仲裁結果。資料 age 只在相同 clock domain／epoch
-時計算。像素、狀態、遙測與 estimator 各有獨立缺失原因。
+slot 的深度、組裝耗時及被動仲裁結果。資料 age 須使用相同 clock domain／epoch，
+或下述有效的顯式時鐘映射。像素、狀態、遙測與 estimator 各有獨立缺失原因。
 
 模組為 `onboard/python/runtime_contracts.py`、`runtime_state.py`、
 `runtime_adapters.py`、`runtime_interfaces.py`、`runtime_coordinator.py` 與
@@ -184,6 +184,33 @@ slot 的深度、組裝耗時及被動仲裁結果。資料 age 只在相同 clo
 Observation context 僅接受有限字串標籤，Ground Truth 留在 evaluation 紀錄。
 Navigation／Policy 協議及仲裁目前產生被動提案，SITL readiness 限於軟體接口。
 同步 Policy timeout 屬協作式檢查，搶占阻塞推理需要後續隔離整合。
+
+PX4 monitor 可被動接收 `ODOMETRY`、`ESTIMATOR_STATUS`、`HEARTBEAT`，由
+`vehicle_from_monitor(status)` 直接產生同一原生時間戳的 VehicleState。
+位置／線速度為 local NED，角速度保留 body FRD；quality=0 不代表健康，仍須新鮮且同 epoch 的估測旗標。
+原生流一旦出現，不因過期而回退拼接舊 position／attitude；reset 清除舊狀態。
+未映射 PX4 與主機時鐘時，主機時間評估仍為 `TIME_INCOMPATIBLE`，此接入不取得控制權。
+
+可選的 PX4–host 時鐘映射預設停用。在 `telemetry.allow_tx` 明確允許 `TIMESYNC`，
+並提供完整的 `telemetry.timesync` 五個欄位才啟用；只允許發送不會自動建立映射。
+
+| 欄位 | 明確宣告的限制或假設 |
+|---|---|
+| `request_interval_s` | 主機發送同步請求的最小間隔 |
+| `max_rtt_s` | 可接受的請求至回覆時間上限 |
+| `valid_for_s` | 每次接受回覆後，映射可用的主機時間窗口 |
+| `source_quantum_ns` | 每次原生時鐘讀值的絕對誤差上界；包含回覆與待映射樣本各自的誤差 |
+| `max_rate_error_ppm` | 相對時鐘速率誤差上界，按來源時鐘秒計算 |
+
+限制須滿足 `0 < max_rtt_s <= request_interval_s <= valid_for_s <= 30`。
+三筆相關且互相一致的回覆才產生有效 `ClockMapping`；原生 ODOMETRY 時戳及 epoch
+保留在 `SynchronizedTimestamp`，不改寫為接收時間。`timestamp_age` 提供 age 區間；
+StateBuilder 以最大 age 檢查 TTL，狀態的 `age_s` 是區間中點。缺失、過期或跨 epoch
+的映射不能使資料有效，來源時鐘不連續會清除舊位置與健康，等待新資料和重新同步。
+映射到期後須重新取得三筆一致回覆，仍核對到期前的偏移歷史。Runtime sidecar 保存
+`channel_reset`，回放會重現清除事件。
+本機仿真診斷使用的 0.2 s／0.010 s／0.5 s、4,000,000 ns／10,000 ppm
+依序對應上表；它們是顯式仿真假設，不是硬體設定、量測精度或 Camera–IMU 同步資格。
 
 使用隔離候選的 CLI 與新的 output 目錄。`monitor_config` 使用既有完整 profile，
 按本輪資料來源配置 camera／telemetry。以下候選需由 Runtime install 清單產生。
@@ -390,6 +417,266 @@ run 的新 output 保存至多 8 MiB 的 `trace.jsonl` 及配置／來源 SHA／
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PYTHONDONTWRITEBYTECODE=1 \
   /home/shiuhou/venvs/mujoco/bin/python -m pytest tests/onboard/test_first_flight.py -q
 ```
+
+### 本機任務診斷與分開啟動（2026-11-30）
+
+`python onboard/python/mission_report.py RUN_DIR` 將已保存的 summary、trace、truth及ULog融合摘要
+生成單檔 `report.html`；沒有網路或控制輸出。估測／物理真值、來源時鐘與第一個已記錄失敗分開顯示。
+fixture 可加 `--report-script onboard/python/mission_report.py`，於任務退出後自動生成。
+
+首飛 fixture 的 `--external-mission --fixture-host PC_IP --mission-host MISSION_IP` 只啟動PC物理及PX4，
+輸出READY及 `RUN_DIR/mission-config.json` 後，另一程序使用同一份已准入設定執行：
+
+```bash
+python onboard/python/first_flight.py run --config RUN_DIR/mission-config.json \
+  --execute --output RUN_DIR/mission
+```
+
+同機使用兩端127.0.0.1；跨機使用已確認可達的兩個明確IPv4地址，並把設定和相符來源交給任務主機。
+回收任務的summary／trace到原 `RUN_DIR/mission` 後，執行
+`python -m rm27_sim.autopilot.first_flight --assess-output RUN_DIR`。
+跨主機monotonic尚無時間映射，物理停穩評價顯示BLOCKED；不拿兩台機器的時間直接相減。
+本輪開發板SSH timeout；使用者確認未開機，新的RK3576執行尚未完成。這些命令只描述已隔離的SITL。
+
+`--profile flow_no_mag` 在原控制基線移除模擬磁量測和磁融合，保留1cm診斷光流下限；
+`--profile mtf_no_mag` 使用8cm光流下限與獨立2cm–6m測距範圍。
+前者已完成本機1m→3m→LAND；後者在地面以navigation_invalid拒絕起飛。
+不能用診斷profile的成功代替真實近地策略。
+新增profile需要重建PX4元件wheel。從總倉建立獨立套件目錄，保留共用venv：
+
+```bash
+/home/shiuhou/venvs/mujoco/bin/python -m pip wheel ./components/rm27_drone_px4 \
+  --no-deps --no-build-isolation --wheel-dir artifacts/px4-sitl-autonomy
+/home/shiuhou/venvs/mujoco/bin/python -m pip install --no-deps \
+  --target artifacts/px4-sitl-autonomy/runtime \
+  artifacts/px4-sitl-autonomy/rm27_px4_sitl-0.1.0-py3-none-any.whl
+```
+
+下方新的視覺命令以PYTHONPATH選擇這個套件。其他fixture命令也可使用同樣前綴。
+建置契約見 [PX4元件說明](../components/rm27_drone_px4/README.md#reusable-local-px4-sitl-transport)。
+
+### 完整非接觸視覺任務候選
+
+`visual_mission.py` 重用首飛的健康、控制權、epoch、跟蹤偏差與降落流程，新增
+起飛／懸停→獲取→對準→接近→觀察3s→退回→降落。
+已知固定標記在local NED `(3,0,-1)`，法向 `(-1,0,0)`，前方1m的停穩點為 `(2,0,-1)`；
+此為明示模擬地圖。影像只提供方位，距離來自已登錄地圖及PX4位置。
+觀測須為同主機擷取monotonic時間，0.3s內有效且連續兩幀；失效凍結前進，持續20s則中止降落。
+每個來源epoch、序號、擷取時間和五份任務程式／完整配置皆進入身份與紀錄。
+
+以下從總倉執行，需使用包含新profile的PX4套件以及已建置的**PC x86-64** detector。
+板端aarch64執行檔不能在PC直接執行。原生場景的綠色鏡片偵測仍須獨立驗證：
+
+```bash
+PYTHONPATH="$PWD/artifacts/px4-sitl-autonomy/runtime" MUJOCO_GL=egl \
+  PYTHONDONTWRITEBYTECODE=1 /home/shiuhou/venvs/mujoco/bin/python \
+  -m rm27_sim.autopilot.first_flight \
+  --aircraft components/rm27_sim/data/shared_aircraft/aircraft.json \
+  --firmware components/rm27_drone_px4/artifacts/deps/PX4-Autopilot \
+  --mission onboard/python/visual_mission.py --config configs/rk3576/first_flight.json \
+  --profile flow_no_mag --instance 84 --output artifacts/visual-mission-new \
+  --visual-detector components/rm27_tracking_rk3576/detector/build/video-replay/dart_rgb_stream \
+  --vision-config configs/rk3576/nav_sim_green.conf \
+  --report-script onboard/python/mission_report.py
+```
+
+此入口保留相機雜湊、預覽、detector結果和方位紀錄，預設不存大量原始RGB影像。
+相機／標記是模擬配置，原生PX4只融合數值光流與測距；沒有VIO、接觸控制或實機部署資格。
+
+`--scene native` 可組合原場地走廊、原綠色鏡片與同一 ASM2；`--marker-light` 明示合成燈亮條件。
+地面放置取有限機體範圍的實際凸碰撞支撐，避免中心射線漏掉原地面接縫。
+地圖在任務啟動前，以宣告的起飛位置及新鮮、未解鎖的 PX4 local origin 固定註冊；
+傾斜板面停距取法向有向距離，懸停高度不變，物理評價另按原場地座標計算。
+目前原場地完整閉環 **FAIL**：約0.159倍即時速度，碰撞計算拖慢遙測，解鎖前以 `stale_position` 停止。
+保留 [失敗報告](../artifacts/autonomy-visual-native-01/report.html)；不能把平面診斷場景的 PASS 移植到原場地。
+HTML 對缺少或過期位置顯示 unavailable，並分列原場地與合成照明來源。
+
+原生場地鏡片的「燈亮」回放可明示使用
+`OnboardRecording(..., marker_light={"geom_name":"visual_116", "emission":1.0})`。
+此選項預設關閉，僅修改該幀指定渲染幾何的發光值，原模型材質、幾何和物理不變；
+frame metadata與summary記錄原值、新值及合成光照來源。不能把它當作實體燈的光度校準。
+本輪同22幀原漫反射條件0檢出；明示燈亮後18幀確認（每段先2幀追蹤初始化）。
+
+### 保存參考的 PX4 追蹤候選
+
+
+發布版本只支援這份普通 `Reference` 及其 ancestry，未包含其他接觸研究的複合 reference
+實作或候選搜尋 runner。`reference_codec.py` 與 `asm2_contact_control.py` 保留原錄製所綁定的
+來源位元組；`planning_policy.py` 是該 owner 的必要支援。被動 planning serializer 明確拒絕
+其他 reference 類型。原始 trace、config、identity 和模型須另行提供，不能只憑 clone 宣稱已重現。
+
+
+`python/reference_mission.py` 重用首飛的起飛、保持、健康／接管檢查和 LAND。
+先在 `RATE_HANDOVER` 發送零角速度與固定懸停推力，等待 PX4 心跳反映姿態控制層釋放，
+最多 1 s；確認後才啟動 `REFERENCE` 的運動時鐘及軌跡 CTBR。它讀取 Non-RL 已保存的
+`paired_nominal_hold2` 在 8.89 s 採納的完整參考及其 ancestry：原座標 −Y 4 cm、運動 1 s、
+保持 2 s。參考一次註冊到宣告的懸停目標與初始 yaw；控制器不讀真值或在飛行中重新配準。
+本機候選為 50 Hz，原紀錄為 200 Hz；重用 `ApproachTracker`，設定其步長為 0.02 s，
+以現有 API 指定平移增益 `(2,2)`，姿態增益仍為 7。明示的
+`reference.rate_adapter.profile=asm2_px4_roll_reference_inverse_v1` 將原解析參考率經固定
+PX4／ASM2 roll 模型的有界逆濾波器預算，飛行中只加上參考前饋差量；表在開啟傳輸前生成，
+涵蓋完整 1 s 運動及 2 s 保持，不移動參考時鐘。捨棄原馬達輸出，不重播原估測器、延續段
+增益調度或積分補償，也不繼承接觸／恢復成功。此模型只適用保存的純 roll 參考。
+
+輸入要求原生 PX4 ODOMETRY、同 epoch 的估測健康、NED 位置／速度及 body FRD 角速度。
+原始取得時間不變，TIMESYNC 僅附上主機 age 區間；送命令前再次要求最大 age ≤ 原候選 0.09 s。
+本次 `reference.timesync` 的五項明示假設為請求間隔 0.2 s、RTT 上限 **0.05 s**、有效期 0.5 s、
+每次來源讀值誤差上界 4,000,000 ns、速率誤差上界 10,000 ppm；欄位語義見上方 Runtime 表。
+它們不代表量得的時鐘精度。至少三筆一致回覆才准入；最多保留 7 筆原始量測，選擇完整 age
+區間已在 0–90 ms 內的最新一筆，避免把剛收到、時間區間仍觸及未來的資料直接送入控制。
+同一筆資料不換時間戳或續期；最新健康、映射或 epoch 失效立即清除待用資料，無合格資料即退出。
+通過上述檢查後，以名義 age 做常速度／常 body-rate 推算，原始取得時間及映射完整保留，
+派生時間、預測方法和 age 區間另記。名義 age 仍含時間不確定性，並非新量測或已證明的誤差界。
+輸出限明確啟用的 127.0.0.1 UDP，角速度向量範數 ≤ 5.7 rad/s，
+總推力 0–4.4145 N 依保存模型轉為 0–1；50 Hz 指令 0.04 s 後失效，不適用真機串口。
+
+本機已準備的配置和含 `control.py` 的隔離套件位於忽略的活動資料夾；它們不隨 clone 交付。
+備妥原始 Non-RL 紀錄、相符 owning source／模型和固定 PX4 build 後，可從總倉以新 output 啟動：
+
+```bash
+PYTHONPATH="$PWD/onboard/.agents/runs/autonomy_01/handover_runtime/site-packages:$PWD/components/rm27_non_rl:$PWD/components/rm27_sim/packages/physics/src" \
+  PYTHONDONTWRITEBYTECODE=1 /home/shiuhou/venvs/mujoco/bin/python \
+  -m rm27_sim.autopilot.first_flight \
+  --aircraft data/shared_aircraft/aircraft.json \
+  --firmware components/rm27_drone_px4/artifacts/deps/PX4-Autopilot \
+  --mission onboard/python/reference_mission.py \
+  --config onboard/.agents/runs/autonomy_01/reference-config.json \
+  --profile flow_no_mag --instance 87 --max-wall-s 150 --output artifacts/autonomy-reference-new
+```
+
+fixture 核對實際本機 binary、機體 registry／metadata、1 ms physics／50 Hz control 與模型身份，
+產生帶完整身份准入的 `mission-config.json`，再啟動 `reference_mission.py run --execute`；
+81 個明示參數只讀回核對，包含模型依賴的 PID、濾波與 allocator。來源、設定、模型、參數或
+adapter hash 不符即拒絕。`rate_adapter` 同時包含 `model_identity` 及其 `model_sha256`；
+不能省略對應參數准入，亦不能把本機 binary 檢查當成遠端 binary 的證明。首趟
+[reference-01](../artifacts/autonomy-reference-01/report.html) **FAIL**：原生時鐘區間觸及未來，
+沒有 CTBR 輸出，中止後落地。量測選取修正後的
+[reference-02](../artifacts/autonomy-reference-02/report.html) 送出 64 筆 CTBR，全部時間准入合格
+（決策最大 age 62.084 ms），但滾轉振盪使傾角超過原 20° 限制，46.321 s 中止並確認落地停槳。
+整趟仍 **FAIL**，原 2 s／1 cm 保持窗未完成而 **BLOCKED**。中止後物理傾角仍升至 40.236°；
+最終落地不構成即時停止或恢復資格，見[原始響應圖](../artifacts/autonomy-reference-02/control_response.png)。這不支持採用該追蹤候選；
+需先釐清原直接馬達控制與 PX4 角速度迴路的響應差異。光流／測距融合 PASS、ULog 0 dropout。
+新的 [reference-03](../artifacts/autonomy-reference-03/report.html) 在上述明示介面下 **PASS**：
+51.681 s 完整起降，16 筆交接零率及 150 筆軌跡 CTBR。原 2 s 保持窗實際涵蓋 2.008224 物理秒，
+39 個取樣的最大三維誤差 **7.939863 mm**，低於原 10 mm；全 armed 光流／測距融合、原端點
+保持及落地停槳 PASS，ULog 0 dropout。模型、韌體與 PID 未改。81 個參數及 9 份任務來源
+核對通過；相關 adapters／mission／transport／Sim 檢查合計 163 PASS。此前兩趟 FAIL 保留，
+本次只建立這份保存參考的取樣末端保持資格，不能推論三軸、接觸、跨機或真機性能。
+原始 [ULog／時間證據覆核](../artifacts/autonomy-reference-03/reference_response_diagnosis.json)
+及[曲線圖](../artifacts/autonomy-reference-03/reference_response.png)另存：150/150 軌跡指令逐值匹配，
+控制層在首非零指令前 124 ms 釋放；150/150 原始時間 proof 重建 PASS，最大 age 上界
+84.700 ms < 90 ms。16 筆交接零率未保存完整 mapping proof，其完整回放為 BLOCKED，
+不與上述 150 筆混算。保持誤差按約 52 ms 取樣，不能保證取樣之間連續滿足 1 cm。
+Sim 在原參考的 2 s 保持窗獨立檢查 1 cm 三維誤差及物理／主機時長；後續 SETTLE 的 15 cm
+首飛容差不能代替這項結果。這是取樣末端保持資格，未驗整條曲線、接觸、恢復或硬體。
+原 `configs/rk3576/first_flight.json` 的 1 m／3 m、停用預設及 P0／P1 發送邊界保持原定義。
+
+### PX4 狀態的被動交接
+
+[`rm27_exchange/px4_handover.py`](../rm27_exchange/px4_handover.py) 將原生 typed
+`VehicleState` 交給既有 G0：先用 `native_clock_registration(vehicle, decision, id)`
+登記原 TIMESYNC proof，再以 `adapt_px4_state(...)` 配合接收方明示的模型、來源、COM、
+座標與 epoch 產生 `EstimatedState`。原生奈秒時間和 proof 保存在 extension；G0 浮點秒
+只增加表示所需的捨入界，不修改原 90 ms 門檻。接收方仍須提供真實來源的 lineage、
+`HandoverRegistry` 及 Snapshot 登記，再呼叫原 `admit_snapshot`／`project_estimated_values`。
+此接點沒有控制出口，也不建立估測精度或接觸資格。
+
+既有 reference-03 的[被動交接收據](../artifacts/autonomy-reference-03/passive_handover_receipt.json)
+與[完整 Snapshot](../artifacts/autonomy-reference-03/passive_handover.jsonl)可檢視：150 次參考控制中，
+124 次能精確配對 ULog `estimator_odometry`（106 個不同樣本），准入及轉成 Non-RL 世界／FLU
+資料 **PASS**；26 次無同 timestamp 樣本，保持 **BLOCKED**。這是原日誌重建，不是原始
+MAVLink 封包擷取；沒有用真值補齊。舊 16 次 neutral handover 的完整 proof 仍缺失。
+terminal planning **BLOCKED**：該平面紀錄沒有目標板登記、完整已施加馬達歷史及 activation，
+取得時刻狀態也未資格化為規劃器要求的決策時刻狀態；未呼叫規劃搜尋或發送新指令。
+
+後續 `ReferenceMission` trace 在 neutral／reference 決策保存完整 `native_selected_state`
+和 `decision_stamp`；重用樣本不更新 proof。Sim fixture 另在實際 HIL 施加處保存
+`actuator_commands.jsonl`：含從 t=0 開始的零輸出、每次完整施加區間、原 FC 時戳、馬達順序及
+normalized→N 映射。它記錄指令，非量得的旋翼狀態。完整性另比對寫入紀錄和關檔後內容。
+新的 [reference-04 閉環](../artifacts/autonomy-reference-04/report.html) **PASS**：
+51.663473 s 完整任務，原 2 s 保持窗涵蓋 2.008146 物理秒，39 個樣本最大三維誤差
+8.703478 mm < 10 mm。**167/167** 次決策（17 neutral＋150 reference）直接保存完整
+原生 VehicleState／proof，全部 G0 准入及投影通過；147 個不同樣本、20 次原樣重用。
+最大 age 上界 76.769 ms < 90 ms，不再依靠稀疏 ULog 重建選中狀態。
+16,727 段完整施加紀錄（8 startup zero＋16,719 HIL）連續覆蓋 0–66.908 物理秒，
+檔案完整性與原生來源核對通過。數值 flow/range、原 firmware／PID／142 g 模型不變。
+這證明此趟在啟用紀錄後仍符合原任務界限，沒有分離量測紀錄本身的額外耗時。
+
+完整馬達 prefix 現已可用；由原 `ApproachTracker.activation_at` 消費實際指令可得到
+明示的模型推算。決策落在一次施加過程中時，保留整個 4 ms 物理區間；若用了決策後才
+完成的該段紀錄，只屬離線重建；其他決策也未記錄 observer publication／delivery，均不能
+聲稱當時機載已取得馬達歷史。
+
+新增 `rm27_exchange.handover_consumers.project_px4_decision_values(snapshot, registry, decision=...)`
+將原已准入的 ESTIMATED Snapshot 投影為明示的 **PREDICTED 被動視圖**：代表時刻用原 host
+決策時鐘，保留原取得時間／proof，不延長單樣本 clock registration 或原 90 ms 界限。
+原送達時間仍未知；`delivery_s` 只表示該狀態在決策前已被選中的可用上界。
+[整合診斷](../artifacts/autonomy-reference-04/capture_diagnosis.json) 實跑 **167/167** 視圖，
+其中 150 份與任務保存的預測比較，最大數值差 3.55e-15；這不是物理預測精度。
+相關軟體 **45 tests＋151 subtests PASS**。資料仍無 covariance、控制權或量得的馬達狀態。
+
+`rm27_exchange.px4_planning_inputs.prepare_px4_planning_inputs(...)` 已把同一錄製的
+決策視圖、原始 parent reference、nominal reference rate 與完整已施加 motor prefix 接成
+既有 Non-RL context。時間明示為 `saved_start + host - host_start`；原 native 時間／proof 不改。
+只接受決策落在兩次施加之間的確定物理端點，4 ms 重疊區間拒絕。HIL 四路和 MuJoCo
+actuator ID 分開，支援場景前置的 carriage servo。5 ms 名義模型、20 ms PX4 控制與兩套
+回授增益的差異保留，沒有把模型計算當作實際 PX4 內迴路。
+
+`rm27_exchange.px4_planning_scene.attach_native_scene(...)` 則綁定**同一錄製**的原場地、
+目標板及 world registration。shared Sim `SceneClearance` 可直接接受 compiled model、
+明示 aircraft body、私有場地姿態與查詢座標轉換，不需改名機體或重設真實模擬狀態。
+原目標清單含兩側試驗台；接點重現來源裁切，保存正 X 的 17 個表面及 8 個背板，
+只排除已證明位於原走廊外的 16 個負 X 表面。目標板與燈分開，未知 map covariance 保持 null。
+
+[本機整合收據](.agents/runs/autonomy_01/px4_planning_context.json) 實跑 Run04 第 1131 行，
+接入 8,932 次完成施加的歷史；overlap 與缺目標拒絕均通過。另對原 native 場景獨立編譯，
+核對 3,522 個機體 collider、15 個接觸片及 25 個目標／背板幾何。兩份錄製未混用；
+**真正 terminal query 尚未執行**，下一份必須在含目標的同場景取得 PX4 參考飛行資料。
+原命令權限、馬達 observer delivery 及 PX4／direct-motor 控制資格另限制線上執行。
+
+本機 `handover_runtime/site-packages` 已另建含 callback 的隔離 PX4 wheel；原
+`reference_runtime/site-packages` 保留作舊證據來源，不能用它執行新版 fixture。
+其他 checkout 依 [PX4 套件步驟](../components/rm27_drone_px4/README.md#reusable-local-px4-sitl-transport)
+重新建置目前 source，安裝至新的隔離 target，再令 `PYTHONPATH` 指向該處。
+
+### 小幅角速度響應診斷
+
+`python/rate_response_mission.py` 共用首飛生命週期和上述交接判斷，在 1 m 懸停後執行固定
+2.6 s 的小幅 roll 指令：零 0.25 s、+0.1 rad/s 0.4 s、−0.1 rad/s 0.8 s、+0.1 rad/s 0.4 s、
+零 0.75 s，之後回原懸停點、保持、正常降落。交接前後要求傾角 ≤0.5°、速度 ≤0.03 m/s；
+沿用原 20°／0.6 m 中止界。姿態層釋放是固定 PX4 的心跳狀態證據，不是指令 ACK，另由 ULog 核對。
+
+這個入口不讀 Non-RL 參考，沒有位置／姿態外迴路回授；它用固定重力補償推力分離角速度響應。
+明示 `rate_response` 設定綁定 preset、142 g registry／metadata、最大推力和 PX4 adapter SHA；
+和 visual／reference 配置互斥，仍只允許本機 loopback 執行。封包 `time_boot_ms=0` 表示未指定，
+離線評價用同一 ULog 的率設定發布時間和角速度取得時間，不能把波形相位差稱作傳輸延遲。
+平台首 0.2 s 後 RMSE ≤0.05 rad/s、各平台方向正確、half-change response <0.4 s、
+末零段第 0.25–0.75 s 的 RMS ≤0.05 rad/s 是這個診斷的門檻，與保存參考的 1 cm 保持分開。
+
+本機已準備的停用配置位於 `onboard/.agents/runs/autonomy_01/rate-response-config.json`，不隨 clone 交付。
+備妥上節相同的固定 PX4 build／隔離套件及 ASM2 資產後，從總倉以全新 output 執行：
+
+```bash
+PYTHONPATH="$PWD/onboard/.agents/runs/autonomy_01/handover_runtime/site-packages" \
+  PYTHONDONTWRITEBYTECODE=1 /home/shiuhou/venvs/mujoco/bin/python \
+  -m rm27_sim.autopilot.first_flight \
+  --aircraft components/rm_mjcf/rm27_asm2_mjcf/aircraft.json \
+  --firmware components/rm27_drone_px4/artifacts/deps/PX4-Autopilot \
+  --mission onboard/python/rate_response_mission.py \
+  --config onboard/.agents/runs/autonomy_01/rate-response-config.json \
+  --profile flow_no_mag --instance 88 --max-wall-s 150 --output artifacts/autonomy-rate-response-new
+```
+
+fixture 的 PASS 只涵蓋生命週期、端點與融合；實際率響應須讀獨立 ULog 診斷。
+這不構成 4 cm 參考、接觸恢復、真感測器或硬體資格。
+
+本機 `autonomy-rate-response-01` 已完整執行 52.123 s，生命周期、獨立率響應、融合及落地停槳
+均 PASS；三段平台 RMSE 0.01468／0.01874／0.02036 rad/s，半幅響應 112–136 ms，物理峰傾角 2.33°。
+見[原始結果](../artifacts/autonomy-rate-response-01/summary.json)、
+[獨立 ULog 評價](../artifacts/autonomy-rate-response-01/rate_response_diagnosis.json)及
+[響應圖](../artifacts/autonomy-rate-response-01/rate_response.png)。局部評價入口為
+`python onboard/.agents/runs/autonomy_01/rate_response_diagnosis.py artifacts/autonomy-rate-response-01`；
+使用上方同一 Python 環境。原始證據不重寫，輸出為獨立 JSON／PNG；ULog 0 dropout。
 
 ### PC ASM2 光流／測距首飛驗證
 

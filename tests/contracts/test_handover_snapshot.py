@@ -599,5 +599,435 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(results[0], results[1])
 
 
+class PX4NativeAdapterTests(unittest.TestCase):
+    """Synthetic native values exercise G0; these are not flight evidence."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / 'onboard/python'))
+        self.addCleanup(sys.path.pop, 0)
+        from runtime_contracts import (
+            ClockMapping, SourceIdentity, Status, SynchronizedTimestamp, Timestamp, VehicleState,
+        )
+        from rm27_exchange.offline_contracts import NativeContext
+        from rm27_exchange.px4_handover import native_clock_registration
+
+        self.fixture = read_json(FIXTURE)
+        self.registry = HandoverRegistry.from_dict(self.fixture['registry'])
+        proof = ClockMapping('unit-px4:boot=2', 'unit-host-epoch',
+            1816474712854369, 35596000000, 1816474732797954,
+            4000000, 10000., 1816475232797954, 113, 3)
+        stamp = SynchronizedTimestamp(35664000000, 'px4_boot', proof.source_clock_epoch,
+                                      'px4_odometry_timestamp_sample_us', proof)
+        self.vehicle = VehicleState(SourceIdentity('unit-px4:odometry', 2, 7603, 'estimator'),
+            stamp, 'local_ned', (1., 2., -3.), (.5, .5, .5, .5), (.1, .2, .3), (.4, .5, .6),
+            'unit-px4-estimator', validity=Status.VALID, angular_velocity_frame='body_frd')
+        self.decision = Timestamp(1816474833253007, 'linux_monotonic', proof.host_clock_epoch,
+                                  'unit-control-decision')
+        self.clock = native_clock_registration(self.vehicle, self.decision, 'unit-px4-timesync')
+        self.frame = replace(self.registry.frame, source_id='unit-saved-local-NWU',
+            destination_id='unit-px4-local-NED', source_clock_id=self.clock.source_id,
+            source_valid_s=self.clock.source_valid_s,
+            rotation_ned_native=((0, 1, 0), (1, 0, 0), (0, 0, -1)),
+            translation_ned_m=(4., 5., 6.), source_body='FLU')
+        self.context = NativeContext(self.fixture['snapshot']['source']['run_id'], 'unit-native',
+            self.vehicle.source.sequence, self.frame.source_id, self.clock.source_id,
+            self.vehicle.source.epoch, 'Explicit synthetic receiver epoch', 'ESTIMATED',
+            synthetic_fixture_id='unit-only-px4-native')
+
+    def adapt(self, **changes):
+        from rm27_exchange.px4_handover import adapt_px4_state
+        arguments = dict(vehicle=self.vehicle, decision=self.decision, context=self.context,
+            frame=self.frame, clock=self.clock, expected_identity=self.registry.identity,
+            observed_identity=self.registry.identity, current_epoch=2, max_age_s=.09,
+            expected_source_id=self.vehicle.source.id, body_origin='COM')
+        return adapt_px4_state(**(arguments | changes))
+
+    def registered_snapshot(self, *, state=None, registry=None):
+        registry = registry or replace(self.registry, frame=self.frame, clock=self.clock, max_age_s=.09)
+        snapshot = build_snapshot(snapshot_id='unit-px4', source=self.fixture['snapshot']['source'],
+            state=dict(schema='state.schema.json#/$defs/EstimatedState',
+                       record=self.adapt() if state is None else state),
+            identity=registry.identity, registration=dict(
+                frame=registry.frame.registration_id, clock=registry.clock.registration_id))
+        return snapshot, registry
+
+    def test_px4_native_roundtrip_admits_kinematics_and_projects_registered_nwu(self):
+        import numpy as np
+        from rm27_exchange.handover_consumers import project_estimated_values
+        from rm27_exchange.px4_handover import EXTENSION
+        from runtime_contracts import contract_to_dict, timestamp_age
+
+        original = contract_to_dict(self.vehicle)
+        state = self.adapt()
+        registry = replace(self.registry, frame=self.frame, clock=self.clock, max_age_s=.09)
+        snapshot = build_snapshot(snapshot_id='unit-px4', source=self.fixture['snapshot']['source'],
+            state=dict(schema='state.schema.json#/$defs/EstimatedState', record=state),
+            identity=registry.identity,
+            registration=dict(frame=self.frame.registration_id, clock=self.clock.registration_id))
+        now = self.decision.timestamp_ns / 1e9
+        admitted = admit_snapshot(decode_snapshot(encode(snapshot)), registry, now_s=now)
+        np.testing.assert_allclose(admitted['position_W_m'], self.vehicle.position_m, atol=1e-14)
+        np.testing.assert_allclose(admitted['velocity_W_m_s'], self.vehicle.linear_velocity_m_s, atol=1e-14)
+        np.testing.assert_allclose(admitted['q_WB_wxyz'], self.vehicle.orientation_wxyz, atol=1e-14)
+        np.testing.assert_allclose(admitted['body_rates_B_rad_s'], self.vehicle.angular_velocity_rad_s, atol=1e-14)
+        projected = project_estimated_values(snapshot, registry, now_s=now)
+        np.testing.assert_allclose(projected['values']['position'], (-3., -3., 9.), atol=1e-14)
+        np.testing.assert_allclose(projected['values']['velocity'], (.2, .1, -.3), atol=1e-14)
+        np.testing.assert_allclose(projected['values']['omega_body'], (.4, -.5, -.6), atol=1e-14)
+        extension = admitted['metadata']['extensions'][EXTENSION]['data']
+        self.assertEqual(extension['original_vehicle'], original)
+        self.assertEqual(extension['decision'], contract_to_dict(self.decision))
+        self.assertEqual(contract_to_dict(self.vehicle), original)
+        self.assertNotIn('actuator_state', admitted)
+        self.assertIsNone(admitted['uncertainty'])
+        self.assertEqual(snapshot['control_history']['availability']['status'], 'UNKNOWN')
+        self.assertEqual(snapshot['control_history']['records'], [])
+        _, minimum, maximum, _ = timestamp_age(self.vehicle.stamp, self.decision)
+        age = now - admitted['state_time_s']
+        self.assertLessEqual(age - self.clock.uncertainty_s, minimum)
+        self.assertGreaterEqual(age + self.clock.uncertainty_s, maximum)
+        for channel in CHANNELS:
+            self.assertEqual(admitted['measurement_times_s'][channel]['time_s'], admitted['state_time_s'])
+        self.assertLess(self.clock.source_valid_s[1] - self.clock.source_valid_s[0], 1e-9)
+
+    def test_px4_native_proof_expiry_future_staleness_and_epoch_fail_closed(self):
+        proof = self.vehicle.stamp.mapping
+        decisions = [
+            replace(self.decision, timestamp_ns=proof.expires_host_ns),
+            replace(self.decision, timestamp_ns=proof.h2_ns),
+            replace(self.decision, timestamp_ns=self.decision.timestamp_ns + 100000000),
+            replace(self.decision, clock_epoch='different-host-epoch'),
+        ]
+        for decision in decisions:
+            with self.subTest(decision=decision), self.assertRaises(Blocked):
+                self.adapt(decision=decision)
+        with self.assertRaises(Blocked):
+            self.adapt(max_age_s=.06)  # The original maximum age is over 61 ms.
+
+    def test_px4_native_registration_source_identity_com_and_channels_fail_closed(self):
+        from runtime_contracts import Status
+        alternatives = [
+            dict(expected_source_id='other-px4'), dict(current_epoch=3), dict(body_origin='UNKNOWN'),
+            dict(context=replace(self.context, sequence=self.context.sequence + 1)),
+            dict(context=replace(self.context, clock_id='px4_boot')),
+            dict(clock=replace(self.clock, uncertainty_s=self.clock.uncertainty_s / 2)),
+            dict(clock=replace(self.clock, offset_s=self.clock.offset_s + .001)),
+            dict(clock=replace(self.clock, source_id='generic-boot-clock')),
+            dict(clock=replace(self.clock, destination_id='other-host')),
+            dict(frame=replace(self.frame, body_origin='IMU')),
+            dict(frame=replace(self.frame, source_valid_s=(0., 1.))),
+            dict(observed_identity={**self.registry.identity, 'config_hash': '0' * 64}),
+            dict(vehicle=replace(self.vehicle, validity=Status.INVALID, reason='invalid')),
+            dict(vehicle=replace(self.vehicle, angular_velocity_rad_s=None, angular_velocity_frame=None)),
+            dict(vehicle=replace(self.vehicle, frame='local_frd')),
+            dict(vehicle=replace(self.vehicle, orientation_wxyz=(1.001, 0., 0., 0.))),
+            dict(vehicle=replace(self.vehicle, source=replace(self.vehicle.source, kind='ground_truth'))),
+            dict(vehicle=replace(self.vehicle, stamp=replace(self.vehicle.stamp, mapping=None))),
+        ]
+        for changes in alternatives:
+            with self.subTest(changes=changes), self.assertRaises(Blocked):
+                self.adapt(**changes)
+
+    def test_px4_decision_prediction_preserves_acquisition_and_uses_explicit_host_time(self):
+        import math
+        import numpy as np
+        from rm27_exchange.handover_consumers import project_estimated_values, project_px4_decision_values
+        from runtime_contracts import contract_to_dict, timestamp_age
+
+        vehicle = replace(self.vehicle, orientation_wxyz=(1., 0., 0., 0.),
+                          angular_velocity_rad_s=(0., 0., 2.))
+        snapshot, registry = self.registered_snapshot(state=self.adapt(vehicle=vehicle))
+        original = deepcopy(snapshot)
+        now = self.decision.timestamp_ns / 1e9
+        acquired = project_estimated_values(snapshot, registry, now_s=now)
+        result = project_px4_decision_values(snapshot, registry, decision=self.decision)
+        age, minimum, maximum, _ = timestamp_age(vehicle.stamp, self.decision)
+        np.testing.assert_allclose(result['values']['position'],
+                                   [-3. + .2*age, -3. + .1*age, 9. - .3*age], atol=1e-14)
+        # Registered consumer yaw starts at +90 degrees; FRD +Z becomes FLU -Z.
+        sine, cosine = math.sin(2*age), math.cos(2*age)
+        np.testing.assert_allclose(result['values']['rotation'],
+                                   [[sine, -cosine, 0.], [cosine, sine, 0.], [0., 0., 1.]], atol=1e-14)
+        self.assertEqual(result['values']['velocity'], acquired['values']['velocity'])
+        self.assertEqual(result['values']['omega_body'], acquired['values']['omega_body'])
+        self.assertEqual(result['original_estimated_values'], acquired['values'])
+        self.assertEqual(result['source_metadata'], original['state']['record']['metadata'])
+        self.assertEqual(result['source'], contract_to_dict(vehicle.source))
+        self.assertEqual(result['acquisition_stamp'], contract_to_dict(vehicle.stamp))
+        self.assertEqual(result['prediction']['decision_stamp'], contract_to_dict(self.decision))
+        self.assertEqual(result['prediction']['age_bounds_s'], [minimum, maximum])
+        self.assertEqual(result['stamp'], now)
+        self.assertEqual((result['clock_domain'], result['clock_id']),
+                         ('linux_monotonic', self.decision.clock_epoch))
+        self.assertEqual((result['world_frame_id'], result['body_frame'], result['epoch_id']),
+                         (self.frame.source_id, 'FLU', vehicle.source.epoch))
+        self.assertEqual(set(result['channels']), {'position', 'velocity', 'attitude', 'body_rate'})
+        for channel in result['channels'].values():
+            self.assertEqual(channel['acquisition_s'], original['state']['record']['state_time_s'])
+            self.assertEqual(channel['represented_s'], now)
+            self.assertEqual(channel['delivery_s'], now)
+            self.assertEqual(channel['clock_id'], self.decision.clock_epoch)
+        self.assertIsNone(result['original_delivery_stamp'])
+        self.assertEqual(result['delivery_semantics'], 'SELECTED_BY_RECORDED_DECISION_NOT_ORIGINAL_DELIVERY')
+        self.assertEqual(result['source_admission'], 'ESTIMATED_SNAPSHOT')
+        self.assertEqual(result['input_kind'], 'PREDICTED')
+        self.assertFalse(result['trusted'])
+        self.assertFalse(result['prediction']['source_acquisition_rewritten'])
+        self.assertFalse(result['prediction']['clock_mapping_extended'])
+        self.assertIsNone(result['covariance'])
+        self.assertEqual(result['uncertainty_status'], 'UNKNOWN')
+        self.assertEqual(result['control_authority'], 'NOT_ESTABLISHED')
+        self.assertEqual(snapshot, original)
+        self.assertEqual(result['snapshot_sha256'], digest(original))
+        with self.assertRaisesRegex(Blocked, 'outside registration validity'):
+            self.clock.map(result['prediction']['decision_in_px4_clock_nominal_ns'] / 1e9,
+                           source_id=self.clock.source_id, epoch=vehicle.source.epoch)
+
+    def test_px4_decision_prediction_rejects_unrelated_native_evidence_and_reprediction(self):
+        from rm27_exchange.handover_consumers import project_px4_decision_values
+        from rm27_exchange.px4_handover import EXTENSION
+
+        snapshot, registry = self.registered_snapshot()
+        for change in ('native_position', 'shared_position', 'proof', 'decision', 'missing', 'predicted'):
+            altered = deepcopy(snapshot)
+            state = altered['state']['record']
+            evidence = state['metadata']['extensions'][EXTENSION]['data']
+            decision = self.decision
+            if change == 'native_position':
+                evidence['original_vehicle']['position_m'][0] += .1
+            elif change == 'shared_position':
+                state['position_W_m'][0] += .1
+            elif change == 'proof':
+                evidence['original_vehicle']['stamp']['mapping']['h0_ns'] += 10000
+            elif change == 'decision':
+                decision = replace(self.decision, timestamp_ns=self.decision.timestamp_ns + 1)
+            elif change == 'missing':
+                del state['metadata']['extensions'][EXTENSION]
+            else:
+                state['metadata']['input_kind'] = 'PREDICTED'
+            with self.subTest(change=change), self.assertRaises(Blocked):
+                project_px4_decision_values(altered, registry, decision=decision)
+
+    def test_px4_decision_prediction_cannot_extend_original_ninety_ms_limit(self):
+        from rm27_exchange.handover_consumers import project_estimated_values, project_px4_decision_values
+        from rm27_exchange.px4_handover import native_clock_registration
+
+        later = replace(self.decision, timestamp_ns=self.decision.timestamp_ns + 80000000)
+        clock = native_clock_registration(self.vehicle, later, self.clock.registration_id)
+        frame = replace(self.frame, source_valid_s=clock.source_valid_s)
+        registry = replace(self.registry, clock=clock, frame=frame, max_age_s=.2)
+        state = self.adapt(decision=later, clock=clock, frame=frame, max_age_s=.2)
+        snapshot, _ = self.registered_snapshot(state=state, registry=registry)
+        project_estimated_values(snapshot, registry, now_s=later.timestamp_ns / 1e9)
+        with self.assertRaisesRegex(Blocked, 'native PX4 state expired'):
+            project_px4_decision_values(snapshot, registry, decision=later)
+
+    def test_px4_planning_reference_keeps_plain_ancestry_and_rejects_other_wrappers(self):
+        import numpy as np
+        from rm27_contact_physics.control import Septic
+        from rm27_non_rl.asm2_contact_control import Reference
+        from rm27_non_rl.reference_codec import reference_from_record
+        from rm27_exchange.px4_planning_inputs import _plain_reference_content
+
+        stationary = np.zeros((4, 3))
+        destination = stationary.copy()
+        destination[0, 1] = -.04
+        parent = Reference(Septic(stationary, stationary, 2.), 8.)
+        child = Reference(Septic(stationary, destination, 1.), 8.89,
+                          previous=parent, blend=.1)
+        record = _plain_reference_content(child)
+        self.assertEqual(record['previous']['start_s'], parent.start)
+        restored = reference_from_record(record)
+        self.assertEqual(_plain_reference_content(restored), record)
+        for when in (8.89, 8.94, 9.5, 9.89):
+            np.testing.assert_array_equal(restored.at(when), child.at(when))
+
+        class OtherReference(Reference):
+            pass
+
+        other = OtherReference(parent.trajectory, parent.start)
+        for reference in (other, replace(child, previous=other)):
+            with self.assertRaisesRegex(Blocked, 'ordinary saved Reference'):
+                _plain_reference_content(reference)
+
+    def planning_case(self, *, overlap=False, missing_application=False, preceding_actuator=False):
+        """Small invented capture; no simulation or flight artifacts are required."""
+        from hashlib import sha256
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        import numpy as np
+        from rm27_contact_physics.control import Septic
+        from rm27_non_rl import asm2_contact_control
+        from rm27_exchange.handover_consumers import project_px4_decision_values
+        from rm27_exchange.px4_planning_inputs import _plain_reference_content as reference_content
+        from runtime_contracts import contract_to_dict
+
+        temporary = TemporaryDirectory(); self.addCleanup(temporary.cleanup)
+        directory = Path(temporary.name); (directory/'mission').mkdir()
+        def write(name, value):
+            raw = (encode(value)+'\n').encode()
+            (directory/name).write_bytes(raw)
+            return sha256(raw).hexdigest()
+        metadata_path = ROOT/'data/shared_aircraft/v1.0.0/models/plant.json'
+        metadata = read_json(metadata_path)
+        config = dict(control_dt_s=.005, maximum_rate_rad_s=6., controller_rate_limit_rad_s=3.2,
+            max_observation_age_s=.09, approach_position_gain_per_s2=18., approach_velocity_gain_per_s=8.)
+        config_sha = write('planner.json', config)
+        parent = asm2_contact_control.Reference(Septic(np.zeros((4, 3)), np.zeros((4, 3)), 2.), 8.)
+        record = reference_content(parent)
+        candidate = SimpleNamespace(reference=parent, record=record, start_s=8., end_s=10.,
+            start_position_saved_m=(0., 0., 0.), config=config, metadata=metadata, receipt=dict(
+                reference_sha256=digest(record), config=dict(path=str(directory/'planner.json'), sha256=config_sha),
+                plant_metadata=dict(path=str(metadata_path), sha256=sha256(metadata_path.read_bytes()).hexdigest()),
+                sources={'components/rm27_non_rl/rm27_non_rl/asm2_contact_control.py':
+                    dict(sha256=sha256(Path(asm2_contact_control.__file__).read_bytes()).hexdigest())}))
+        now = self.decision.timestamp_ns/1e9
+        registration = dict(source_start_s=8., start_host_s=now-1., original_control_dt_s=.005,
+            control_dt_s=.02, translation_gains=[2., 2.], saved_to_local_ned_rotation=np.asarray(self.frame.rotation_ned_native).tolist(),
+            hover_goal_ned_m=list(self.frame.translation_ned_m))
+        preliminary, basic_registry = self.registered_snapshot()
+        view = project_px4_decision_values(preliminary, basic_registry, decision=self.decision)
+        prediction = deepcopy(view['prediction'])
+        prediction.update(derived_position_saved_m=view['values']['position'],
+                          derived_rotation_body_flu_to_saved=view['values']['rotation'])
+        tracking = dict(source=contract_to_dict(self.vehicle.source), acquisition_stamp=contract_to_dict(self.vehicle.stamp),
+            reference_time_s=9., elapsed_s=1., prediction=prediction,
+            nominal_world_rate_rad_s=[.2, 0., 0.], reference_rate_limited=False)
+        row = dict(phase='REFERENCE', evaluated_monotonic_s=now,
+            reference_observation=dict(native_selected_state=contract_to_dict(self.vehicle),
+                decision_stamp=contract_to_dict(self.decision), tracking=tracking),
+            actions=[dict(kind='body_rates', packet=dict(target_system=91, target_component=1))])
+        trace_sha = write('mission/trace.jsonl', row)
+        mission = dict(passed=True, sources_unchanged=True, reference=dict(candidate=candidate.receipt, registration=registration))
+        mission_sha = write('mission/summary.json', mission)
+        maximum, tau = metadata['max_rotor_thrust_N'], metadata['motor_time_constant_s']
+        scene = '<mujoco><actuator>'+('<position name="carriage_servo"/>' if preceding_actuator else '')+''.join(
+            f'<general name="motor_{i}" dyntype="filterexact" actearly="false" dynprm="{tau}" ctrlrange="0 {maximum}"/>'
+            for i in range(4))+'</actuator></mujoco>'
+        (directory/'scene.xml').write_text(scene)
+        model = dict(source_sha256={}, scene_sha256=sha256(scene.encode()).hexdigest(), physics_dt_s=.001)
+        model_sha = write('model.json', model)
+        header = dict(record_type='metadata', schema_version=1, max_records=3,
+            provenance=dict(firmware_commit='test', binary_sha256='b'*64, backend_sources={},
+                model_sources=model['source_sha256'], scene_sha256=model['scene_sha256']),
+            initial_activation=dict(source='DECLARED_FRESH_MJDATA_ZERO_INITIALIZATION', time_sim_s=0., values_N=[0.]*4, measured=False),
+            physics_dt_s=.001, control_period_s=.004, mapping=dict(hil_motor_order=list(range(4)), normalized_limits=[0., 1.],
+                channels=[dict(hil_control_index=i, actuator_id=i+int(preceding_actuator), actuator_name=f'motor_{i}', force_target_scale_N=maximum,
+                               actuator_dyntype=3, actuator_dynprm=[tau]+[0.]*9) for i in range(4)]))
+        applications = []
+        for i, (hs, he) in enumerate(((now-.006, now-.005), (now-.004, now-.003),
+                                      (now-.001 if overlap else now+.001, now+.002))):
+            applications.append(dict(record_type='application', application_index=i, apply_start_sim_s=i*.004,
+                apply_end_sim_s=(i+1)*.004, host_apply_start_monotonic_s=hs, host_apply_end_monotonic_s=he,
+                controls_normalized=[0. if i == 0 else .2]*4, source_kind='STARTUP_ZERO' if i == 0 else 'HIL_ACTUATOR_CONTROLS',
+                source_time_usec=None if i == 0 else i*4000, source_system=None if i == 0 else 91,
+                source_component=None if i == 0 else 1, source_message_sequence=None if i == 0 else i,
+                source_mode=None if i == 0 else 129, source_flags=None if i == 0 else 1))
+        if missing_application:
+            applications.pop(1)
+        raw = ''.join(encode(item)+'\n' for item in [header, *applications]).encode()
+        (directory/'actuator_commands.jsonl').write_bytes(raw); journal_sha = sha256(raw).hexdigest()
+        summary = dict(passed=True, runner_unchanged=True, truth_used_for_control=False,
+            execution=dict(mode='local_child', mission_clock='shared_host_monotonic'),
+            firmware_commit='test', binary_sha256='b'*64, backend_sources={},
+            evidence_sha256={'mission/trace.jsonl':trace_sha, 'mission/summary.json':mission_sha,
+                             'model.json':model_sha, 'actuator_commands.jsonl':journal_sha},
+            actuator_recording=dict(status='PASS', complete=True, records=len(applications), sha256=journal_sha,
+                persisted_sha256=journal_sha, bytes=len(raw), persisted_bytes=len(raw), startup_zero_records=1,
+                hil_records=len(applications)-1, end_sim_s=.012, expected_end_sim_s=.012))
+        summary_sha = write('summary.json', summary)
+        fixture = recorded_unit_fixture(); profile = fixture['registry']['recorded_simulation']
+        source = fixture['snapshot']['source']; source['artifact']['sha256'] = trace_sha
+        source['record_locator'] = 'line:1:native_selected_state'
+        profile['source_artifact'] = deepcopy(source['artifact']); profile['registration']['sha256'] = summary_sha
+        state = self.adapt(); state['metadata']['source'] = profile['roles']['estimator']['source']
+        state['metadata']['lineage'] = deepcopy(fixture['snapshot']['state']['record']['metadata']['lineage'])
+        for item in state['metadata']['lineage']:
+            if item.get('transform') == fixture['registry']['frame']['registration_id']:
+                item['transform'] = self.frame.registration_id
+            elif item.get('transform') == fixture['registry']['clock']['registration_id']:
+                item['transform'] = self.clock.registration_id
+        snapshot = build_snapshot(snapshot_id='unit-px4', source=source,
+            state=dict(schema='state.schema.json#/$defs/EstimatedState', record=state), identity=self.registry.identity,
+            registration=dict(frame=self.frame.registration_id, clock=self.clock.registration_id))
+        profile['snapshot_sha256'] = {snapshot['snapshot_id']:digest(snapshot)}
+        registry = replace(basic_registry, mode='RECORDED_SIM_ESTIMATED', recorded_simulation=profile)
+        return snapshot, registry, dict(decision=self.decision, candidate=candidate, reference_registration=registration,
+            tracking=tracking, journal_path=directory/'actuator_commands.jsonl', recording_summary=directory/'summary.json')
+
+    def test_px4_planning_inputs_preserve_source_and_bind_actual_motor_prefix_to_parent_clock(self):
+        import numpy as np
+        import mujoco
+        from rm27_non_rl.asm2_contact_control import ApproachTracker
+        from rm27_exchange.px4_planning_inputs import prepare_px4_planning_inputs
+
+        snapshot, registry, arguments = self.planning_case()
+        original = deepcopy(snapshot); original_registration = deepcopy(arguments['reference_registration'])
+        with (patch.object(ApproachTracker, 'command', side_effect=AssertionError('No controller replay')),
+              patch.object(mujoco, 'mj_step', side_effect=AssertionError('No physics'))):
+            context = prepare_px4_planning_inputs(snapshot, registry, **arguments)
+        self.assertEqual(snapshot, original)
+        self.assertEqual(arguments['reference_registration'], original_registration)
+        self.assertIs(context['parent'], arguments['candidate'].reference)
+        self.assertEqual(context['vehicle'].timestamp, 9.)
+        self.assertEqual(context['estimate']['input_kind'], 'PREDICTED')
+        self.assertFalse(context['estimate']['trusted'])
+        self.assertEqual(context['tracker'].dt, .005)
+        np.testing.assert_array_equal(context['tracker'].reference_rate, [.2, 0., 0.])
+        maximum = arguments['candidate'].metadata['max_rotor_thrust_N']
+        np.testing.assert_allclose(context['tracker'].expected_activation,
+                                   np.full(4, .2*maximum*(1.-np.exp(-.004/.04))), rtol=0, atol=1e-15)
+        np.testing.assert_array_equal(context['held'], np.full(4, .2*maximum))
+        provenance = context['provenance']
+        self.assertEqual(provenance['command_history']['count'], 2)
+        self.assertEqual(provenance['command_history']['physical_endpoint']['simulation_s'], .008)
+        self.assertEqual(provenance['actual_px4_control_dt_s'], .02)
+        self.assertEqual(provenance['nominal_translation_gains'], [18., 8.])
+        self.assertEqual(provenance['actual_translation_gains'], [2., 2.])
+        self.assertFalse(provenance['query_executed'])
+        self.assertFalse(provenance['execution_qualified'])
+        self.assertEqual(provenance['target_registration'], 'NOT_SUPPLIED')
+        for channel in context['estimate']['channels'].values():
+            self.assertEqual(channel['represented_s'], 9.)
+            self.assertEqual(channel['delivery_s'], 9.)
+            self.assertLess(channel['acquisition_s'], 9.)
+
+    def test_px4_planning_inputs_reject_overlap_incomplete_prefix_and_mixed_capture(self):
+        from rm27_exchange.px4_planning_inputs import prepare_px4_planning_inputs
+
+        for options, reason in ((dict(overlap=True), 'overlaps'),
+                                (dict(missing_application=True), 'incomplete actual motor prefix')):
+            with self.subTest(options=options):
+                snapshot, registry, arguments = self.planning_case(**options)
+                with self.assertRaisesRegex(Blocked, reason):
+                    prepare_px4_planning_inputs(snapshot, registry, **arguments)
+        snapshot, registry, arguments = self.planning_case()
+        _, _, other = self.planning_case(overlap=True)
+        for change in ('journal', 'summary', 'tracking', 'clock'):
+            altered = dict(arguments)
+            if change == 'journal': altered['journal_path'] = other['journal_path']
+            elif change == 'summary': altered['recording_summary'] = other['recording_summary']
+            elif change == 'tracking':
+                altered['tracking'] = deepcopy(arguments['tracking']); altered['tracking']['nominal_world_rate_rad_s'][0] += .1
+            else:
+                altered['reference_registration'] = deepcopy(arguments['reference_registration'])
+                altered['reference_registration']['start_host_s'] += .001
+            with self.subTest(change=change), self.assertRaises(Blocked):
+                prepare_px4_planning_inputs(snapshot, registry, **altered)
+
+    def test_px4_planning_inputs_preserve_four_motor_controls_after_preceding_scene_actuator(self):
+        import numpy as np
+        from rm27_exchange.px4_planning_inputs import prepare_px4_planning_inputs
+
+        snapshot, registry, arguments = self.planning_case()
+        baseline = prepare_px4_planning_inputs(snapshot, registry, **arguments)
+        snapshot, registry, arguments = self.planning_case(preceding_actuator=True)
+        native = prepare_px4_planning_inputs(snapshot, registry, **arguments)
+        np.testing.assert_array_equal(native['held'], baseline['held'])
+        np.testing.assert_array_equal(native['tracker'].expected_activation, baseline['tracker'].expected_activation)
+        self.assertEqual(native['provenance']['command_history']['physical_endpoint'],
+                         baseline['provenance']['command_history']['physical_endpoint'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -2,6 +2,33 @@
 
 最近更新：2026-11-26（America/New_York）。三個倉庫的`main`為視覺組原碼協作入口，包含Onboard、RK3576 Tracking與OpenVINS/VIO；下方其他研究結果保留原版本及證據範圍，不表示全部本機WIP都已發布。
 
+
+## 自主任務發布（2026-11-30）
+
+使用者要求直接推送 main。此提交交付 Onboard 首飛／視覺／固定參考與小幅率響應入口、
+原生 PX4 狀態與時間映射、離線報告及被動規劃資料接口，並釘選相應 Sim／PX4 元件。
+僅加入保存參考所需的 Non-RL owning source；未發布其他並行 Non-RL 研究、原始資料或未驗證 batch 加速。
+原工作區、韌體、飛控參數及裝置狀態保持不變。長程 goal 已清除，不因發布而恢復。
+
+保存的 headless 閉環結果：1 m／3 m 首飛與非接觸視覺路線 PASS；固定參考 Run04 的 2 s
+保持窗 39 個樣本最大三維誤差 8.703478 mm，167 個原生決策 proof 完整。
+真近地下限起飛與原場地閉環仍 FAIL；同場景 terminal query BLOCKED／NOT_RUN。
+Live-view、此次 RK3576 執行與真機飛行 NOT_RUN，沒有以模擬通過代替硬體資格。
+完整證據身份、失敗與外部資料要求見 [Onboard ROADMAP](onboard/.agents/docs/ROADMAP.md#自主任務本機交付2026-11-30)
+及 [執行入口](onboard/README.md)。模型、原始錄製與診斷產物未打包，新的 clone 需另備依賴。
+
+
+
+本次隔離發布驗證：Onboard／PX4 adapter／scene 共 **332 個不同測試 PASS、34 subtests PASS、38 SKIP**
+（pytest 執行顯示340 PASS，其中報告檔的8項因命令重複選入，不重算獨立案例）。SKIP 為缺原始
+候選／camera／VIO 記錄或 PC detector。額外舊契約檢查實際有5項 FAIL，原因分別是3項缺 ULog／
+歷史導航錄製、2項缺 RL 專用 interpreter，對應資格 **BLOCKED**；未改弱測試或記為PASS。
+Sim **219 PASS／1歷史資料SKIP**；PX4 **43 PASS**、wheel建置／隔離安裝／namespace smoke PASS。
+本次沒有重跑 headless閉環、live-view 或硬體飛行（NOT_RUN）。
+
+發布依賴：Sim `1a1efa1d7b9cd9f1b26b3bbd9394b4a2d0a5f226`、
+PX4 `27869732bda43128a27412b5902e376bbf5e3ff4`，均直接發布main；父倉gitlink固定這兩個commit。
+
 ## 視覺組 main 交付
 
 | owning repository | main版本與責任 |

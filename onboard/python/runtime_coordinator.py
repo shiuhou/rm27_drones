@@ -6,7 +6,7 @@ from pathlib import Path
 import time
 
 from runtime_contracts import (SourceIdentity, Status, Timestamp,
-                               contract_from_dict, contract_to_dict)
+                               contract_from_dict, contract_to_dict, timestamp_age)
 from runtime_events import (EventEnvelope, MANIFEST_FILE, MAX_EVENT_BYTES,
                             RecordingLimit, RecordingWriteError, verify_replay)
 from runtime_interfaces import ArbitrationDecision, PassiveArbiter
@@ -46,6 +46,19 @@ class RuntimeCoordinator:
         self._inputs[channel] = value
         self._admissions[channel] = admission
         return admission
+
+    def reset_channel(self, channel, now, reason):
+        """Forget a known reset even when its producer has no new sample yet."""
+        if channel not in CHANNEL_TYPES or not isinstance(now, Timestamp):
+            raise ValueError("channel reset requires a known channel and typed observation time")
+        if not isinstance(reason, str) or not reason or len(reason) > 256:
+            raise ValueError("channel reset requires a bounded explicit reason")
+        self._record((EventEnvelope("channel_reset",
+            SourceIdentity(self.source_id, self.epoch, self._sequence, "interface"),
+            now, Status.SOURCE_UNAVAILABLE, {"channel": channel, "reason": reason}, False),))
+        self.builder.reset(channel)
+        self._inputs.pop(channel, None)
+        self._admissions.pop(channel, None)
 
     def _derive(self, now, health, context, commands):
         combined = self.builder.snapshot(now)
@@ -123,6 +136,11 @@ class RuntimeCoordinator:
             self.ingest(event.event_type, event.payload)
             return ()
         expected = SourceIdentity(self.source_id, self.epoch, self._sequence, "interface")
+        if event.event_type == "channel_reset" and event.source == expected:
+            if set(event.payload) != {"channel", "reason"} or event.validity is not Status.SOURCE_UNAVAILABLE:
+                raise ValueError("channel reset source metadata differs")
+            self.reset_channel(event.payload["channel"], event.stamp, event.payload["reason"])
+            return ()
         if event.event_type != "evaluation" or event.source != expected:
             raise ValueError("unexpected source event in runtime replay")
         if set(event.payload) != {"health", "context", "commands"}:
@@ -159,16 +177,16 @@ def refresh_cached_snapshot(snapshot, now, *, max_age_s, health=None, available=
     channels = {}
     for name in CHANNEL_TYPES:
         channel = getattr(combined, name)
-        compatible = channel.value is not None and channel.value.stamp.compatible(now)
-        source_age = (now.timestamp_ns - channel.value.stamp.timestamp_ns) / 1e9 if compatible else None
+        source_age, _, maximum_age, clock_error = (timestamp_age(channel.value.stamp, now)
+            if channel.value is not None else (None, None, None, None))
         validity, reason = channel.validity, channel.reason
         if channel.value is None:
             validity = Status.SOURCE_UNAVAILABLE
-        elif not compatible or source_age < 0:
-            validity, reason = Status.TIME_INCOMPATIBLE, "unmapped_source_clock_or_epoch"
+        elif clock_error is not None:
+            validity, reason = Status.TIME_INCOMPATIBLE, clock_error
         elif expired:
             validity, reason = Status.STALE, "runtime_cache_expired"
-        elif source_age > ttl_s[name] and validity is Status.VALID:
+        elif maximum_age > ttl_s[name] and validity is Status.VALID:
             validity, reason = Status.STALE, "freshness_limit_exceeded"
         channels[name] = replace(channel, validity=validity, age_s=source_age, reason=reason)
     combined = CombinedState(now, **channels)

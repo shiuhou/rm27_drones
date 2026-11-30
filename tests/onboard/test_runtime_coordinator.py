@@ -10,7 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "onboard/python"),
                 str(ROOT / "components/rm27_tracking_rk3576/src")]
 from runtime_coordinator import RuntimeCoordinator, refresh_cached_snapshot, replay_runtime
-from runtime_contracts import SourceIdentity, Status, Timestamp, VehicleState
+from runtime_contracts import (SourceIdentity, Status, Timestamp, VehicleState,
+                               ClockMapping, SynchronizedTimestamp)
 from runtime_events import RecordingLimit, RuntimeEventWriter, read_events
 from runtime_interfaces import NavigationCommand
 
@@ -81,6 +82,77 @@ def test_ttl_epoch_and_unknown_clock():
     assert runtime.evaluate(stamp(110, "other"))["combined_state"]["vehicle"]["validity"] == "TIME_INCOMPATIBLE"
     assert runtime.ingest("vehicle", vehicle(sequence=0, t=120, epoch=1)).accepted
     assert not runtime.ingest("vehicle", vehicle(sequence=3, t=130)).accepted
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_cross_clock_replay_preserves_native_time_and_mapping_evidence(tmp_path, mapped):
+    proof = ClockMapping("fc:boot=0", "host-0", 10_000_000_000, 2_000_000_000,
+                         10_020_000_000, 1_000_000, 1000, 11_020_000_000, 3, 3)
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fc:boot=0", "sample",
+                                   proof if mapped else None)
+    value = replace(vehicle(), stamp=native)
+    writer = RuntimeEventWriter(tmp_path)
+    runtime = RuntimeCoordinator(writer=writer)
+    assert runtime.ingest("vehicle", value).accepted
+    now = Timestamp(10_190_000_000, "linux_monotonic", "host-0", "evaluation")
+    first = runtime.evaluate(now)
+    assert first["observation"]["validity_mask"]["vehicle"] is mapped
+    expired = runtime.evaluate(replace(now, timestamp_ns=proof.expires_host_ns))
+    assert expired["combined_state"]["vehicle"]["validity"] == "TIME_INCOMPATIBLE"
+    writer.finish()
+    events = list(read_events(tmp_path))
+    assert events[0].payload == value
+    assert events[0].stamp == native
+    assert events[0].payload.stamp.mapping == (proof if mapped else None)
+    replay = replay_runtime(tmp_path)
+    assert replay["passed"] and replay["derived_recomputed"]
+    assert (replay["source_events"], replay["derived_events"]) == (3, 6)
+
+
+def test_cached_mapping_rechecks_uncertainty_and_expiry_without_renewing_source():
+    proof = ClockMapping("fc:boot=0", "host-0", 10_000_000_000, 2_000_000_000,
+                         10_020_000_000, 1_000_000, 1000, 11_020_000_000, 3, 3)
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fc:boot=0", "sample", proof)
+    runtime = RuntimeCoordinator(ttl_s={"vehicle": .1, "vio": 1., "perception": 1., "telemetry": 1.})
+    runtime.ingest("vehicle", replace(vehicle(), stamp=native))
+    now = Timestamp(10_190_000_000, "linux_monotonic", "host-0", "evaluation")
+    original = runtime.evaluate(now)
+    assert original["observation"]["validity_mask"]["vehicle"]
+    stale = refresh_cached_snapshot(original, replace(now, timestamp_ns=10_200_000_000), max_age_s=2.)
+    assert stale["cache"]["valid"]
+    assert stale["combined_state"]["vehicle"]["age_s"] == pytest.approx(.09)
+    assert stale["combined_state"]["vehicle"]["validity"] == "STALE"
+    expired = refresh_cached_snapshot(original, replace(now, timestamp_ns=proof.expires_host_ns), max_age_s=2.)
+    assert expired["cache"]["valid"]
+    assert expired["combined_state"]["vehicle"]["validity"] == "TIME_INCOMPATIBLE"
+    assert expired["evaluated_at"] == original["evaluated_at"]
+    assert expired["combined_state"]["vehicle"]["value"] == original["combined_state"]["vehicle"]["value"]
+
+
+def test_explicit_reset_revokes_old_mapping_before_a_new_sample_and_replays(tmp_path):
+    proof = ClockMapping("fc:boot=0", "host-0", 10_000_000_000, 2_000_000_000,
+                         10_020_000_000, 1_000_000, 1000, 11_020_000_000, 3, 3)
+    native = SynchronizedTimestamp(2_100_000_000, "px4_boot", "fc:boot=0", "sample", proof)
+    writer = RuntimeEventWriter(tmp_path)
+    runtime = RuntimeCoordinator(writer=writer)
+    runtime.ingest("vehicle", replace(vehicle(), stamp=native))
+    now = Timestamp(10_190_000_000, "linux_monotonic", "host-0", "evaluation")
+    assert runtime.evaluate(now)["observation"]["validity_mask"]["vehicle"]
+    reset_time = replace(now, timestamp_ns=10_200_000_000, semantic="source_reset_observed")
+    runtime.reset_channel("vehicle", reset_time, "telemetry_epoch_changed")
+    empty = runtime.evaluate(reset_time)
+    assert empty["queue_depth"] == 0 and empty["admissions"] == {}
+    assert empty["combined_state"]["vehicle"]["value"] is None
+    assert empty["combined_state"]["vehicle"]["validity"] == "SOURCE_UNAVAILABLE"
+    assert not empty["observation"]["validity_mask"]["vehicle"]
+    reset_sample = replace(native, timestamp_ns=100_000_000, clock_epoch="fc:boot=1", mapping=None)
+    assert runtime.ingest("vehicle", replace(vehicle(sequence=0, epoch=1), stamp=reset_sample)).accepted
+    assert runtime.evaluate(reset_time)["combined_state"]["vehicle"]["validity"] == "TIME_INCOMPATIBLE"
+    writer.finish()
+    reset_events = [event for event in read_events(tmp_path) if event.event_type == "channel_reset"]
+    assert len(reset_events) == 1 and reset_events[0].stamp == reset_time
+    assert reset_events[0].payload == {"channel": "vehicle", "reason": "telemetry_epoch_changed"}
+    assert replay_runtime(tmp_path)["derived_recomputed"]
 
 
 def test_source_write_failure_leaves_runtime_unchanged(tmp_path):

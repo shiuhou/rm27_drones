@@ -140,6 +140,55 @@ def project_estimated_values(snapshot, registry, *, now_s):
                          'source_metadata': deepcopy(state['metadata'])})
 
 
+def project_px4_decision_values(snapshot, registry, *, decision):
+    """Return an untrusted PREDICTED view on the recorded host decision clock.
+
+    The admitted Snapshot remains ESTIMATED at its original acquisition time.
+    This separate passive view cannot be passed off as a newly admitted Snapshot
+    or native sensor sample. Its consumer world/body stay registered, while all
+    represented times explicitly use the host clock. Selection proves availability
+    by the recorded decision; original onboard delivery remains unknown.
+    """
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+    from runtime_contracts import Timestamp
+    from .offline_contracts import Blocked
+    from .px4_handover import decision_prediction_evidence
+
+    if type(decision) is not Timestamp or decision.clock_domain != 'linux_monotonic':
+        raise Blocked('typed original host decision required for passive PX4 prediction')
+    if registry.mode not in {'SYNTHETIC_TEST', 'RECORDED_SIM_ESTIMATED'}:
+        raise Blocked('passive PX4 prediction requires registered offline simulated estimates')
+    now_s = decision.timestamp_ns / 1e9
+    acquired = project_estimated_values(snapshot, registry, now_s=now_s)
+    state = snapshot['state']['record']
+    evidence = decision_prediction_evidence(state, registry, decision)
+    values = {key: np.asarray(value) for key, value in acquired['values'].items()}
+    age = evidence['prediction']['horizon_s']
+    values['position'] = values['position'] + age * values['velocity']
+    values['rotation'] = values['rotation'] @ Rotation.from_rotvec(age * values['omega_body']).as_matrix()
+    channels = {}
+    for quantity, field in (('position', 'position_W_m'), ('velocity', 'velocity_W_m_s'),
+                            ('attitude', 'q_WB_wxyz'), ('body_rate', 'body_rates_B_rad_s')):
+        channels[quantity] = dict(
+            acquisition_s=state['measurement_times_s'][field]['time_s'],
+            delivery_s=now_s, represented_s=now_s, epoch_id=registry.epoch,
+            clock_id=registry.clock.destination_id, valid=True, propagated=True)
+    return _json_values(dict(
+        scope='PASSIVE_PX4_DECISION_PREDICTION_ONLY', input_kind='PREDICTED', trusted=False,
+        source_admission='ESTIMATED_SNAPSHOT', values=values,
+        original_estimated_values=acquired['values'], stamp=now_s,
+        clock_domain='linux_monotonic', clock_id=registry.clock.destination_id,
+        world_frame_id=registry.frame.source_id, body_frame='FLU', epoch_id=registry.epoch,
+        source=evidence['source'], acquisition_stamp=evidence['acquisition_stamp'],
+        prediction=evidence['prediction'], channels=channels,
+        original_delivery_stamp=None,
+        delivery_semantics='SELECTED_BY_RECORDED_DECISION_NOT_ORIGINAL_DELIVERY',
+        source_metadata=acquired['source_metadata'], snapshot_sha256=acquired['snapshot_sha256'],
+        covariance=None, uncertainty_status='UNKNOWN',
+        control_authority='NOT_ESTABLISHED', actuator_state='UNKNOWN'))
+
+
 def project_native(snapshot, registry, consumer, now_s):
     """Admit, invert reviewed registrations, then construct installed data types.
 
