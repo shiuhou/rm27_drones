@@ -1,0 +1,88 @@
+{
+  "sha256": "0df83ba8f81f0e39689f8c3c00b2058328784d87035519bea3eee1e7c9905395",
+  "bytes": 67108864,
+  "dt_bytes": 300011,
+  "dt_structure_size_and_all_node_offsets_preserved": true,
+  "original_resource_and_kernel_preserved": true,
+  "changes": {
+    "/dsi@27d80000/panel@0/status": {
+      "before": "6f6b617900",
+      "after": "6661696c00"
+    },
+    "/pcie@2a200000/status": {
+      "before": "6f6b617900",
+      "after": "6661696c00"
+    },
+    "/mmc@2a320000/status": {
+      "before": "64697361626c656400",
+      "after": "6f6b61790000000000"
+    },
+    "/mmc@2a320000/max-frequency": {
+      "before": "0bebc200",
+      "after": "02faf080"
+    },
+    "/mmc@2a320000/no-1-8-v": {
+      "before": null,
+      "after": ""
+    },
+    "/mmc@2a320000/sd-uhs-sdr104": {
+      "before": "",
+      "after": null
+    },
+    "/mmc@2a320000/pinctrl-0": {
+      "before": "0000012a0000012b0000012c",
+      "after": "000004fc000004fd000004fe"
+    },
+    "/i2c@2ae80000/ov13850_3@10/status": {
+      "before": "6f6b617900",
+      "after": "6661696c00"
+    },
+    "/i2c@2ae80000/gc05a2_3@37/status": {
+      "before": "6f6b617900",
+      "after": "6661696c00"
+    },
+    "/phy@2b010000/rm27,unused-sbu1": {
+      "before": null,
+      "after": "000001660000000600000000"
+    },
+    "/phy@2b010000/sbu1-dc-gpios": {
+      "before": "000001660000000600000000",
+      "after": null
+    },
+    "/phy@2b010000/rm27,unused-sbu2": {
+      "before": null,
+      "after": "000001660000000700000000"
+    },
+    "/phy@2b010000/sbu2-dc-gpios": {
+      "before": "000001660000000700000000",
+      "after": null
+    },
+    "/pinctrl/wireless-wlan/wifi-poweren-gpio/rockchip,pins": {
+      "before": "000000000000000900000000000001c9",
+      "after": "000000000000001500000000000001c5"
+    },
+    "/wireless-bluetooth/status": {
+      "before": "6f6b617900",
+      "after": "6661696c00"
+    },
+    "/wireless-wlan/status": {
+      "before": "6f6b617900",
+      "after": "6661696c00"
+    },
+    "/sdio-pwrseq/status": {
+      "before": "64697361626c656400",
+      "after": "6f6b61790000000000"
+    },
+    "/sdio-pwrseq/reset-gpios": {
+      "before": "000001080000001600000001",
+      "after": "000000ed0000001500000001"
+    }
+  },
+  "original_boot_sha256": "f4b93d7ca46566ba7fbc8541f1d080ade025616da52c39919130706373cd9338",
+  "kernel": "6.1.141",
+  "os": "Debian 12 arm64",
+  "carrier": "RM27 V0 SCH_V0_2026-11-19.pdf",
+  "sdk_sha256": "13022e0b48c19d1dba946a19733611084eef81b900a2d36cde7ad14ee57040fa",
+  "ram_loader_sha256": "441e825beddc6b0f6ede712c5f664fcad6935be7205574e494e9cd28dc97dd25",
+  "scope": "Single board Wi-Fi, UART6, SSH, one carrier reboot; not USB-C, Bluetooth, camera, IMU or VIO qualification"
+}

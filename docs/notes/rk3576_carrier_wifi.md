@@ -2,6 +2,10 @@
 
 更新：2026-12-01。本輪獲使用者授權安裝 AIC 驅動、修改載板配置及板端調試。原開發板與 V0 載板是不同測試配置；本記錄不將開發板結果當作載板 Wi-Fi 驗收。
 
+**後續新板入口：** [重做手冊與離線工具](../../deploy/rk3576/carrier_v0/README.md)。
+使用者已決定 Type-C 問題由硬體組重畫，後續軟體調試先使用 SSH；不再把 Type-C
+列為當前軟體待修項。改版載板的 SDIO／GPIO／SBU 必須重新核對。
+
 ## 最新狀態
 
 核心板已由使用者換回 **V0 自製載板**。UART6／115200 8N1 正常登入 Debian 12 / Linux 6.1.141；BL-M8800DS2 的 SDIO 枚舉、驅動自動載入、Wi-Fi 聯網及 SSH 已實測 PASS。一次載板正常重啟後，無需人工登入即恢復 Wi-Fi 與 SSH，boot ID 已確認改變。當次 DHCP IP **10.4.178.206/22**，SSID HKUSTGZ；IP 可能隨租約／網路改變。
@@ -18,7 +22,15 @@ SDIO `2a320000.mmc` 完成 probe、建立 `mmc2`，pwrseq 綁定成功。debugfs
 - 實測連線 5240 MHz、當次 signal −49 dBm；三次 gateway ping 全部成功。主機以既有 HostKeyAlias `10.4.132.191`、StrictHostKeyChecking=yes、BatchMode=yes 成功 SSH，未停用 host key 驗證。
 - 重啟前 boot ID `45866bd1-438f-4b0b-8717-3ece7c410ed5`，重啟後 `9a937428-f48a-4932-b741-663a161a34a0`；同 IP、同 carrier profile，自動載入兩個模組，ssh／UART6 getty active。這是短時連線與單次重啟證據，未測吞吐、長時穩定或相機／IMU／VIO。
 
-目前登入入口：`ssh linaro@10.4.178.206`。本機既有 rk3576 alias 尚指舊 IP；本輪 agent 使用明確 Hostname override，未修改使用者 SSH config。
+使用者命名（2026-12-01）：這塊核心板固定稱 **rk1**，本機登入入口為 **`ssh rk1`**，
+對應 `linaro@10.4.178.206`。設定於工作站 `/home/shiuhou/.ssh/config`，沿用該核心
+既有 HostKeyAlias `10.4.132.191` 並啟用嚴格主機金鑰驗證。rk3576 舊別名保留。
+後續新核心板依序 rk2、rk3、rk4；這些名稱尚未配 IP，也未建立空的 SSH 設定。
+名稱綁定實體核心板，不隨 DHCP IP 或更換載板重新編號；IP 變更時更新 HostName。
+SSH config 是本機設定，其他電腦使用前需自行配置並核對主機金鑰。
+命名後 `ssh -G rk1` 已核對解析為上述帳號／IP／金鑰設定；本輪實連 TCP 22 成功，
+但對端在 SSH banner／金鑰交換前關閉連線，未完成此次登入。這不覆寫前述已成功
+登入／重啟驗收的歷史證據；當前連線狀態需下次接入再核對，ST-Link 目前亦已拔除。
 
 ## 驅動與韌體
 
@@ -56,7 +68,9 @@ make KDIR=/usr/src/linux-headers-6.1-rockchip ARCH=arm64 \
 
 圖紙指定 SDMMC1_M1、4 bit、3.3V、最高 50 MHz、GPIO0_C5 使能、GPIO0_C6 喚醒，無外部 32kHz；VCCIO4 實際電壓仍需硬體量測。
 
-`artifacts/rk3576-usb-access/carrier-wifi-candidate/stable_node_fit.py` 從原 boot/DTB 重建最終映像：
+正式重現入口為 `deploy/rk3576/carrier_v0/build_boot.py`，原始實驗腳本
+`artifacts/rk3576-usb-access/carrier-wifi-candidate/stable_node_fit.py` 保留作證據。
+前者直接從 hash 匹配的原始 boot 擷取 DT，不依賴聊天或固定 artifacts 路徑：
 
 - 原 DT 結構區、所有 node offsets、phandles、既有字串位置保留；只原位更新屬性值。啟用時以 NUL 補足原 status 長度，停用時使用同長的 `fail`（Linux 視為 unavailable），避免插入屬性導致偏移移動。
 - 原位將 SDR104 空屬性名稱改為 no-1-8-v；新屬性名稱只附加到字串區，不移動結構區。50 MHz、M1 pinmux、pwrseq 控制 GPIO0_C5。
@@ -85,4 +99,4 @@ make KDIR=/usr/src/linux-headers-6.1-rockchip ARCH=arm64 \
 - `aic-sdk/board-results/`：驅動初次失敗/修正後成功日誌、ARM64 模組及安裝核對。
 - `recovery/`：Maskrom 還原日誌；`devboard-backup-20261201/`：原版備份。
 
-沒有 commit 或 push。V0 載板 SDIO device ID、驅動載入、Wi-Fi 取得 IP 與 SSH 已有上述實板證據；USB-C、長時網路與後續感測器資格各自待測。
+沒有 commit 或 push。V0 載板 SDIO device ID、驅動載入、Wi-Fi 取得 IP 與 SSH 已有上述實板證據；USB-C 由硬體組改版，長時網路與後續感測器資格待測。

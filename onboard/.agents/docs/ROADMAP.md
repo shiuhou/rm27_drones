@@ -24,6 +24,13 @@ Sim219PASS／1SKIP；PX443PASS＋wheel／隔離安裝smokePASS。額外舊契約
 
 ## 1. 當前基線
 
+2026-12-01 載板接入更新：V0 自製載板上 UART6、AIC8800D80 SDIO Wi-Fi／SSH
+及一次正常重啟後自動連線實測 PASS。使用者將 Type-C 問題交硬體組改版，現階段
+調試走 SSH；相機／IMU／VIO 與長時網路資格各自待測。解法、實板證據及新核心板
+重做入口見 [適配記錄](../../../docs/notes/rk3576_carrier_wifi.md) 和
+[操作手冊](../../../deploy/rk3576/carrier_v0/README.md)。離線 builder 已重建出與
+成功映像逐 byte 相同的 boot，僅接受該原始 BSP hash；不把這批結果套用到其他硬體。
+
 板端已確認為 YR-rk3576、Debian 12／ARM64、kernel 6.1.141。ONB-P0 版本與配置診斷通過。ONB-P1 通過 UVC、綠燈像素追蹤、SITL 跨機監看與錄製回放。
 
 以上是原開發板的具名證據。2026-11-29 使用者回報新核心板已到，基本濾波／PID 及包含光流的手飛表現穩定；接受為目前飛行基線，本輪未重驗。新板版／載板、正式相機／IMU、安裝與最終載荷仍待核對，不能將原開發板或 PC 結果直接轉作新配置驗收。硬體來源與未知項見 [REAL_HARDWARE](../../../docs/REAL_HARDWARE.md)。

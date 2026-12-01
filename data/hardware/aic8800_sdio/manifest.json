@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "collection": "aic8800_sdio",
+  "catalog_date": "2026-12-01",
+  "catalog_timezone": "America/New_York",
+  "payload_root": "raw",
+  "file_count": 1,
+  "total_bytes": 29222387,
+  "source": {
+    "kind": "USER_SUPPLIED_ATTACHMENT",
+    "original_bytes_modified": false,
+    "original_path": "/home/shiuhou/.codex/attachments/e81af713-f77a-4857-adc4-71a8a282710a/aic8800d_linux_sdk_V5.0_2026_0509_2195ae36(9) (7).7z"
+  },
+  "files": [
+    {
+      "path": "aic8800d_linux_sdk_V5.0_2026_0509_2195ae36.7z",
+      "size_bytes": 29222387,
+      "sha256": "13022e0b48c19d1dba946a19733611084eef81b900a2d36cde7ad14ee57040fa"
+    }
+  ],
+  "qualification": "SDIO Wi-Fi tested on one RM27 V0 carrier, Debian 12 kernel 6.1.141; Bluetooth not tested"
+}
