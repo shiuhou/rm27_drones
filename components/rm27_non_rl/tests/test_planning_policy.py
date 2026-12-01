@@ -278,3 +278,23 @@ def test_legacy_search_still_ranks_all_qualified_candidates(monkeypatch):
     assert reference is constructed[1] and report['selected'] == 'legacy1'
     assert report['generated'] == 2
     assert all(row['status'] == 'OFFLINE_FEASIBLE' for row in report['candidates'])
+
+
+def test_c5_terminal_family_is_explicitly_supported_with_axis_and_legacy_metrics():
+    from rm27_non_rl.planning_policy import C5_GENERATOR
+    reference = AnalyticReference(construction_receipt=dict(
+        generator=C5_GENERATOR, construction='LOCAL_C5_COLLARS_OF_FRESH_QUERY_C4'))
+    _, velocity, acceleration, _ = reference.samples([0., .5, 1.])
+    opted_in = forward_policy(reference, velocity, acceleration, configuration(opted_in=True))
+    assert opted_in['passed'] and opted_in['policy_reason'] == 'VERIFIED_C5_LEGACY_SHAPE_REPORTED_ONLY'
+    assert opted_in['legacy_pass'] is False
+    assert opted_in['legacy_failure'] == 'FORWARD_REACCELERATION'
+    # Removing forward_axis or corrupting construction still fails closed.
+    no_axis = AnalyticReference(
+        forward_axis=None,
+        construction_receipt=dict(generator=C5_GENERATOR, construction='LOCAL_C5_COLLARS_OF_FRESH_QUERY_C4'))
+    rejected = forward_policy(no_axis, velocity, acceleration, configuration(opted_in=True))
+    assert not rejected['passed'] and rejected['reason'] == 'FORWARD_POLICY_AXIS_REQUIRED'
+    bad_c5 = AnalyticReference(construction_receipt=dict(generator=C5_GENERATOR, construction='UNKNOWN_C5'))
+    rejected_c5 = forward_policy(bad_c5, velocity, acceleration, configuration(opted_in=True))
+    assert not rejected_c5['passed'] and rejected_c5['reason'] == 'FORWARD_POLICY_FAMILY_MISMATCH'

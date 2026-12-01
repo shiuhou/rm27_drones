@@ -269,3 +269,28 @@ def test_projection_uses_executed_motion_clock_with_tolerated_saved_clock_roundo
     np.testing.assert_array_equal(restored.at(domain), terminal.at(domain))
     with pytest.raises(ValueError, match='IS_NOT_A_LIVE_REFERENCE'):
         reference_record(restored)
+
+
+def test_full3d_c5_deferred_reference_retains_forward_axis_while_non_c5_fails_closed():
+    from rm27_non_rl.planning_policy import C5_GENERATOR
+    parent, terminal, _ = references()
+    c5_ref = replace(terminal, forward_axis=np.array([1., 0., 0.]),
+        construction_receipt=dict(generator=C5_GENERATOR,
+            construction='LOCAL_C5_COLLARS_OF_FRESH_QUERY_C4',
+            forward_axis_nwu=[1., 0., 0.]))
+    record = reference_record(c5_ref, include_history=True)
+    restored = reference_from_record(record)
+    np.testing.assert_array_equal(restored.forward_axis, [1., 0., 0.])
+    np.testing.assert_array_equal(restored.forward_values([1.1, 1.5]), c5_ref.forward_values([1.1, 1.5]))
+    # Non-C5 deferred or plain references with axis but no forward_segments stay rejected.
+    bad_deferred = deepcopy(record)
+    bad_deferred['deferred_reference']['construction_receipt']['generator'] = 'DYNAMIC_PARENT_C3_MINIMUM_SNAP'
+    with pytest.raises(ValueError, match='INCOMPLETE_SAVED_REFERENCE_FORWARD_COMPONENT'):
+        reference_from_record(bad_deferred)
+    bad_plain = reference_record(replace(parent, forward_axis=np.array([1., 0., 0.])))
+    with pytest.raises(ValueError, match='INCOMPLETE_SAVED_REFERENCE_FORWARD_COMPONENT'):
+        reference_from_record(bad_plain)
+    mismatched_axis = deepcopy(record)
+    mismatched_axis['forward_axis'] = [0., 1., 0.]
+    with pytest.raises(ValueError, match='SAVED_REFERENCE_FORWARD_AXIS_MISMATCH'):
+        reference_from_record(mismatched_axis)

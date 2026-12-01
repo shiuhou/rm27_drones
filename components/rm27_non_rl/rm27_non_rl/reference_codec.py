@@ -238,8 +238,18 @@ def reference_from_record(record, *, history=None):
         blend_delay_s=_number(record.get('blend_delay_s', 0.), 'BLEND_DELAY', nonnegative=True),
         forward_segments=_segments(record, 'forward_segments'), forward_axis=axis,
         vertical_segments=_segments(record, 'vertical_segments'))
-    if (values['forward_segments'] is None) != (axis is None):
+    if values['forward_segments'] is not None and axis is None:
         raise ValueError('INCOMPLETE_SAVED_REFERENCE_FORWARD_COMPONENT')
+    if values['forward_segments'] is None and axis is not None:
+        receipt = deferred.get('construction_receipt') if deferred is not None else None
+        from .planning_policy import C5_CONSTRUCTIONS, C5_GENERATOR
+        if not (isinstance(receipt, Mapping)
+                and receipt.get('generator') == C5_GENERATOR
+                and receipt.get('construction') in C5_CONSTRUCTIONS):
+            raise ValueError('INCOMPLETE_SAVED_REFERENCE_FORWARD_COMPONENT')
+        receipt_axis = receipt.get('forward_axis_nwu')
+        if receipt_axis is not None and not np.allclose(axis, np.asarray(receipt_axis, dtype=float), rtol=0., atol=1.e-9):
+            raise ValueError('SAVED_REFERENCE_FORWARD_AXIS_MISMATCH')
     if deferred is None:
         if record.get('polynomial_role') is not None:
             raise ValueError('UNKNOWN_SAVED_REFERENCE_POLYNOMIAL_ROLE')
