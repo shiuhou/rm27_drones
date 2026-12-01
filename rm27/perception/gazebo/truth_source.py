@@ -20,7 +20,8 @@ _LINE = re.compile(rf"^\s*([a-z_]+):\s*({_FLOAT}|\"[^\"]*\")\s*$")
 
 def _section(lines, start_idx, keyword):
     """Return (inner_lines, end_idx) of `keyword { ... }` at start_idx."""
-    assert lines[start_idx].strip() == f"{keyword} {{"
+    if lines[start_idx].strip() != f"{keyword} {{":
+        raise ValueError(f"expected section header {keyword!r} at line {start_idx}")
     depth = 1
     inner = []
     idx = start_idx + 1

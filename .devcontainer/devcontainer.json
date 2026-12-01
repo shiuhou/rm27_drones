@@ -1,0 +1,22 @@
+{
+  "name": "RM27 Portable Offline Dev",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "workspaceFolder": "/workspace",
+  "containerEnv": {
+    "PYTHONDONTWRITEBYTECODE": "1",
+    "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1",
+    "RM27_NON_RL_PYTHON": "/usr/local/bin/python"
+  },
+  "postCreateCommand": "python -m pip install --no-deps --no-build-isolation -e . -e components/rm27_non_rl && python -m rm27 doctor",
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "ms-python.python",
+        "charliermarsh.ruff"
+      ]
+    }
+  }
+}

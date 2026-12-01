@@ -107,11 +107,33 @@ def schemas():
             for path in sorted((BUNDLE / 'schemas').glob('*.schema.json'))}
 
 
+@lru_cache(maxsize=1)
+def _registry():
+    if Registry is None:
+        return None
+    # Modern jsonschema resolves unevaluatedProperties through referencing,
+    # independently of its deprecated RefResolver. Register complete source
+    # documents so their internal fragments retain the correct base URI.
+    # Registry's default retriever always refuses unknown resources.
+    return Registry().with_resources(
+        (uri, Resource.from_contents(schema)) for uri, schema in schemas().items()
+    )
+
+
 class LocalResolver(RefResolver):
     # Keep the installed jsonschema 4.10 API used by Phase 2. Unknown references,
     # including file/HTTP URIs, must fail without attempting retrieval.
     def resolve_remote(self, uri):
         raise ValueError(f'Unregistered offline schema: {uri}')
+
+
+@lru_cache(maxsize=None)
+def _cached_validator(reference):
+    entry = {'$schema': DIALECT, '$ref': BASE + reference}
+    registry = _registry()
+    if registry is not None:
+        return Draft202012Validator(entry, registry=registry)
+    return Draft202012Validator(entry, resolver=LocalResolver.from_schema(entry, store=schemas()))
 
 
 def validator_for(reference):
@@ -122,17 +144,7 @@ def validator_for(reference):
         r'[a-z]+\.schema\.json(?:#/\$defs/[A-Za-z0-9]+)?', reference
     ):
         raise ValueError(f'Invalid bundle schema reference: {reference}')
-    entry = {'$schema': DIALECT, '$ref': BASE + reference}
-    if Registry is not None:
-        # Modern jsonschema resolves unevaluatedProperties through referencing,
-        # independently of its deprecated RefResolver. Register complete source
-        # documents so their internal fragments retain the correct base URI.
-        # Registry's default retriever always refuses unknown resources.
-        registry = Registry().with_resources(
-            (uri, Resource.from_contents(schema)) for uri, schema in schemas().items()
-        )
-        return Draft202012Validator(entry, registry=registry)
-    return Draft202012Validator(entry, resolver=LocalResolver.from_schema(entry, store=schemas()))
+    return _cached_validator(reference)
 
 
 def validate_record(reference, record):

@@ -3,6 +3,20 @@
 視覺組原碼閱讀與PC離線檢查由[視覺交付入口](docs/VISION_REVIEW.md)開始，
 涵蓋RK3576 Tracking／綠燈、OpenVINS與Onboard；入口區分本機交付快照、Git已發布版本及尚未驗收的硬體能力。
 
+## 進度與工作入口（雙世代邊界）
+
+| 世代／定位 | 狀態 | 工作位置／入口 |
+|---|---|---|
+| **現行主線（Ver2 150 g / ASM2 / PX4 / RK3576）** | **開發中** | 共用物理／場景見 [rm27_sim](https://github.com/shiuhou/rm27_sim)（`components/rm27_sim/`）；Non-RL 見 [rm27_non_rl](components/rm27_non_rl/README.md)；機載 Runtime 見 [onboard/](onboard/README.md)；PX4／RL／VIO／SLAM／Tracking 見各自 `components/` |
+| **跨倉契約與交接** | **0.1.0-draft / G0** | [contracts/v0.1.0/](contracts/v0.1.0/README.md) 與 `rm27_exchange/`（[G0 交付](.agents/docs/G0_HANDOVER.md)） |
+| **舊根基線（180 g / RMUC2026 / ArduPilot SITL S0）** | **已凍結相容基線** | `rm27/`（`micro-flight`、`route-flight` 轉發至 `rm27_sim`）；僅保留歷史重現與安全修復，不再新增仿真功能 |
+
+[report.md](report.md) 是可單獨分享給 ChatGPT 的精簡跨倉庫研發快照（詳細逐日批次與完整歷史紀錄已歸檔至 [docs/archive/report_history_2026_11.md](docs/archive/report_history_2026_11.md)）。它整理本地研發成果，**不表示本分支及全部 submodule pins 已發佈至遠端 `main`**。
+
+環境與產物維護工具：
+- `python -m rm27 doctor`：檢查 Python 依賴、submodule 初始化狀態、設定檔與契約完整性。
+- `python -m rm27 artifacts-gc`：盤點並安全清理／壓縮重複的 `runtime_sources/`、大型未壓縮 `.jsonl` 與過期失敗產物（預設 dry-run，加 `--apply` 才寫入）。
+
 ## 開發與學習流程
 
 本倉採用 **理解 → 規劃 → 實作 → 驗證 → 記錄 → 發布**。

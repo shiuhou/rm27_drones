@@ -897,3 +897,16 @@ def test_continuation_uses_registered_integer_clocks_for_equal_imu_times(monkeyp
     target = TargetState(runtime.center, runtime.normal, np.zeros((3, 3)), now)
     assert runtime.continuation.eligible(Observation(state, target), estimate,
                                          geometry, position_hold=True)[0] == expected
+
+
+def test_snapshot_runtime_sources_skips_file_copies_by_default(tmp_path):
+    from rm27_non_rl.asm2_integrated import snapshot_runtime_sources
+
+    hashes = snapshot_runtime_sources(tmp_path)
+    assert len(hashes) >= 20
+    assert not (tmp_path / 'runtime_sources').exists()
+
+    copied = snapshot_runtime_sources(tmp_path, copy_sources=True)
+    assert copied == hashes
+    assert (tmp_path / 'runtime_sources' / 'asm2_integrated.py').is_file()
+

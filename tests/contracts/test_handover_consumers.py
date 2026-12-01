@@ -11,17 +11,13 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from rm27_exchange.handover import HandoverRegistry, digest, encode
-from rm27_exchange.handover_consumers import project_native
+from rm27_exchange.handover_consumers import INTERPRETERS, interpreter_for, project_native
 from rm27_exchange.offline_contracts import Blocked
 from rm27_exchange.validation import ROOT, loads_json, read_json
 from test_handover_snapshot import recorded_unit_fixture
 
 
 FIXTURE = ROOT / 'tests/contracts/fixtures/handover_synthetic.json'
-INTERPRETERS = {
-    'rl': ROOT / 'components/rm27_RL/.venv/bin/python',
-    'non_rl': Path('/home/shiuhou/venvs/mujoco/bin/python'),
-}
 NATIVE_SOURCES = {
     'rl': ROOT / 'components/rm27_sim/packages/physics/src/rm27_contact_physics/model.py',
     'non_rl': ROOT / 'components/rm27_non_rl/rm27_non_rl/asm2_estimation_integrity.py',
@@ -31,6 +27,10 @@ NATIVE_SOURCES = {
 class NativeConsumerTests(unittest.TestCase):
     def setUp(self):
         self.fixture = read_json(FIXTURE)
+        for consumer in INTERPRETERS:
+            py = interpreter_for(consumer)
+            if not py.is_file():
+                self.skipTest(f'{consumer} interpreter unavailable: {py}')
 
     def test_common_handover_worker_dispatches_to_actual_native_types(self):
         import sys
@@ -252,7 +252,7 @@ class NativeConsumerTests(unittest.TestCase):
                               'rotation': np.eye(3).tolist(), 'omega_body': [0., 0., 0.]},
                    'stamp': 0.}
         result = subprocess.run(
-            [str(INTERPRETERS['rl']), '-m', 'rm27_exchange.handover_consumers',
+            [str(interpreter_for('rl')), '-m', 'rm27_exchange.handover_consumers',
              '--construct-only', '--consumer', 'rl'], cwd=ROOT,
             env={**{key: value for key, value in os.environ.items()
                     if key not in ('PYTHONPATH', 'PYTHONHOME')}, 'PYTHONDONTWRITEBYTECODE': '1'},

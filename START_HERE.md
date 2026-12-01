@@ -47,8 +47,11 @@ Sim 的獨立安裝 profile 列 MuJoCo 3.17.0；下列本機既有
 ```bash
 cd /home/shiuhou/Projects/rm27_drones
 source /home/shiuhou/venvs/mujoco/bin/activate
+python -m rm27 doctor
 python -m rm27 --help
 ```
+
+> **世代區分：** 下方 `micro-flight`／`route-flight` 屬**凍結的 180 g／RMUC2026 根相容基線**；新 Ver2／ASM2／PX4／RK3576 開發請進入對應 `components/*` 目錄。清理本地膨脹的 `artifacts/` 可先跑 `python -m rm27 artifacts-gc --prune-runtime-sources --compress-jsonl`（預設 dry-run）。
 
 所有指令都在 repo 根目錄執行。不需要啟動 IsaacLab，也不需要設定 `PYTHONPATH`。
 

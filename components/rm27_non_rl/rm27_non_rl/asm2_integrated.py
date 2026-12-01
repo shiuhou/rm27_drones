@@ -802,30 +802,37 @@ class SpeedEnvelopeObservation:
         return bool(observed and self.first_violation is None)
 
 
-def run(output, *, case, method='online', initialize=True, config_path=None):
-    run_started = time.perf_counter()
+def snapshot_runtime_sources(output, *, copy_sources=False):
     output = Path(output)
-    output.mkdir(parents=True, exist_ok=False)
-    source_directory = output/'runtime_sources'
-    source_directory.mkdir()
     source_paths = [Path(__file__), Path(__file__).with_name('asm2_flight_alignment.py'),
-                   Path(__file__).with_name('asm2_sensor_estimator.py'),
-                   Path(__file__).with_name('asm2_contact_control.py'),
-                   Path(__file__).with_name('asm2_recoverability.py'),
-                   Path(__file__).with_name('asm2_guidance.py'),
-                   Path(__file__).with_name('asm2_estimation_integrity.py'),
-                   Path(__file__).with_name('asm2_recovery_initialization.py'),
-                   Path(__file__).with_name('m3_estimator.py'),
-                   Path(__file__).with_name('geometry.py'),
-                   Path(sensor_recording.__file__), Path(native.__file__),
-                   Path(scene_clearance.__file__)]
+                    Path(__file__).with_name('asm2_sensor_estimator.py'),
+                    Path(__file__).with_name('asm2_contact_control.py'),
+                    Path(__file__).with_name('asm2_recoverability.py'),
+                    Path(__file__).with_name('asm2_guidance.py'),
+                    Path(__file__).with_name('asm2_estimation_integrity.py'),
+                    Path(__file__).with_name('asm2_recovery_initialization.py'),
+                    Path(__file__).with_name('m3_estimator.py'),
+                    Path(__file__).with_name('geometry.py'),
+                    Path(sensor_recording.__file__), Path(native.__file__),
+                    Path(scene_clearance.__file__)]
     source_paths += [Path(__file__).with_name(name) for name in
                      ('green_guidance.py', 'state_handover.py', 'terminal_selection.py', 'arrival_selection.py',
                       'continuation.py', 'state_conditioned.py', 'minco_terminal.py',
                       'approach_feedback.py')]
-    source_hashes = {str(path):native.digest(path) for path in source_paths}
-    for path in source_paths:
-        shutil.copy2(path, source_directory/path.name)
+    source_hashes = {str(path): native.digest(path) for path in source_paths}
+    if copy_sources:
+        source_directory = output / 'runtime_sources'
+        source_directory.mkdir(exist_ok=True)
+        for path in source_paths:
+            shutil.copy2(path, source_directory / path.name)
+    return source_hashes
+
+
+def run(output, *, case, method='online', initialize=True, config_path=None, copy_sources=False):
+    run_started = time.perf_counter()
+    output = Path(output)
+    output.mkdir(parents=True, exist_ok=False)
+    source_hashes = snapshot_runtime_sources(output, copy_sources=copy_sources)
     baseline = ROOT/'configs/asm2_integrated.json'
     config = json.loads(Path(config_path or baseline).read_text())
     config.update(initialize_reference_from_estimate=True)
@@ -1136,11 +1143,14 @@ def main():
     parser.add_argument('--method', choices=['fixed', 'online'], default='online')
     parser.add_argument('--no-initialize', action='store_true')
     parser.add_argument('--config', type=Path)
+    parser.add_argument('--copy-sources', action='store_true',
+                        help='Copy runtime Python sources into output/runtime_sources')
     args = parser.parse_args()
     case = (json.loads(args.case.read_text()) if args.case else
             json.loads((args.config or ROOT/'configs/asm2_integrated.json').read_text())['cases'][0])
     print(json.dumps(run(args.output, case=case, method=args.method,
-                         initialize=not args.no_initialize, config_path=args.config), indent=2))
+                         initialize=not args.no_initialize, config_path=args.config,
+                         copy_sources=args.copy_sources), indent=2))
 
 
 if __name__ == '__main__':

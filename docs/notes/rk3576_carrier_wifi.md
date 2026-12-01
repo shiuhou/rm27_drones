@@ -4,15 +4,29 @@
 
 ## 最新狀態
 
-目前核心板裝在原開發板上，**已啟用載板專用配置**。最終 boot SHA256：`0df83ba8f81f0e39689f8c3c00b2058328784d87035519bea3eee1e7c9905395`。同一最終映像已連續兩次正常重啟進 Debian 12 / Linux 6.1.141，ADB 可用，UART6 getty 與 SSH 服務 active。原廠 PCIe Wi-Fi 被載板配置停用，因此不能沿用原 Wi-Fi IP 作為本次連線狀態。
+核心板已由使用者換回 **V0 自製載板**。UART6／115200 8N1 正常登入 Debian 12 / Linux 6.1.141；BL-M8800DS2 的 SDIO 枚舉、驅動自動載入、Wi-Fi 聯網及 SSH 已實測 PASS。一次載板正常重啟後，無需人工登入即恢復 Wi-Fi 與 SSH，boot ID 已確認改變。當次 DHCP IP **10.4.178.206/22**，SSID HKUSTGZ；IP 可能隨租約／網路改變。
 
-SDIO `2a320000.mmc` 完成 probe、建立 `mmc2`，pwrseq 綁定成功。debugfs 確認 GPIO2_A6/A7/B0/B1/B2/B3 均為 SDMMC1_M1，GPIO0_C5 由 sdio-pwrseq 管理，無先前 pin conflict。原開發板不含載板 BL-M8800DS2 模組，尚未取得該模組 SDIO ID，Wi-Fi 驅動綁定／聯網 **NOT_RUN**。下一步正常關機、斷電換回載板，ST-Link 接 UART6，115200 8N1，觀察 SDIO 枚舉與實際晶片版本。
+最終 boot SHA256：`0df83ba8f81f0e39689f8c3c00b2058328784d87035519bea3eee1e7c9905395`，載板已整分區核對。先前同一映像在原開發板連續兩次正常啟動，ADB 可用；原廠 PCIe Wi-Fi 已停用，不能沿用舊 IP。載板 USB-C／ADB 本輪未見裝置，不列為修復成功；Wi-Fi／SSH 通路已可使用。
+
+SDIO `2a320000.mmc` 完成 probe、建立 `mmc2`，pwrseq 綁定成功。debugfs 確認 GPIO2_A6/A7/B0/B1/B2/B3 均為 SDMMC1_M1，GPIO0_C5 由 sdio-pwrseq 管理，無先前 pin conflict。載板 `/sys/kernel/debug/mmc2/ios` 讀回 50 MHz、4 bit、3.30 V signal voltage（為控制器狀態，不代替實體電壓量測）；SDK 日誌所寫 feature 150 MHz 不能當實際 bus clock。
+
+## 載板聯網實測
+
+- SDIO functions：`C8A1:0082` → `aicwf_sdio`，`C8A1:0182` → `aicbsp_sdio`。驅動辨識 AIC8800D80，chip rev 7／FDRV chip_sub_id 2，成功載入 SDK 的 `8800d80_u02` 韌體並建立 wlan0。
+- 原 `HKUSTGZ` profile 缺有效認證設定，啟用失敗；有效 `HKUSTGZ 1` 原綁 wlan1。以 root nmcli clone 成 `RM27-carrier-HKUSTGZ`，僅將 interface 改為 wlan0、autoconnect=yes、priority=20。原兩份 profiles 保留；憑證沿用板內設定，沒有匯出密碼。
+- 初次有效 profile 的 30 s 命令等待超時，日誌顯示 EAP 成功但首輪 DHCP 未取得租約；NetworkManager 自動重試後取得 10.4.178.206。不把第一輪超時當作驅動失敗或永久 DHCP 故障。
+- 實測連線 5240 MHz、當次 signal −49 dBm；三次 gateway ping 全部成功。主機以既有 HostKeyAlias `10.4.132.191`、StrictHostKeyChecking=yes、BatchMode=yes 成功 SSH，未停用 host key 驗證。
+- 重啟前 boot ID `45866bd1-438f-4b0b-8717-3ece7c410ed5`，重啟後 `9a937428-f48a-4932-b741-663a161a34a0`；同 IP、同 carrier profile，自動載入兩個模組，ssh／UART6 getty active。這是短時連線與單次重啟證據，未測吞吐、長時穩定或相機／IMU／VIO。
+
+目前登入入口：`ssh linaro@10.4.178.206`。本機既有 rk3576 alias 尚指舊 IP；本輪 agent 使用明確 Hostname override，未修改使用者 SSH config。
 
 ## 驅動與韌體
 
+換板前已執行 `sync; systemctl halt`，DEBUG 實錄 `reboot: System halted` 且 ADB 斷線，之後由使用者斷電換板。先前 `systemctl poweroff` 後曾自動重啟；不能僅以命令成功返回判定關機完成。
+
 使用者提供 AIC SDK V5.0_2026_0509_2195ae36，原始 7z SHA256 `13022e0b48c19d1dba946a19733611084eef81b900a2d36cde7ad14ee57040fa`。原始附件未修改。SDIO 包含多種晶片韌體，不以包名推定實板晶片修訂版。
 
-板端安裝 `aic8800_bsp.ko`、`aic8800_fdrv.ko` 到 `/lib/modules/6.1.141/extra/rm27-aic8800/`；86 個韌體檔位於 `/lib/firmware/rm27-aic8800-sdio/`。88 個安裝檔 SHA256 已與 PC 核對。bsp 載入/卸載 PASS；fdrv 依賴與 vermagic 檢查 PASS，實際載板硬體綁定待測。未安裝藍牙模組或強制開機載入服務，已 depmod。
+板端安裝 `aic8800_bsp.ko`、`aic8800_fdrv.ko` 到 `/lib/modules/6.1.141/extra/rm27-aic8800/`；86 個韌體檔位於 `/lib/firmware/rm27-aic8800-sdio/`。88 個安裝檔 SHA256 已與 PC 核對。bsp 載入/卸載、fdrv 依賴與 vermagic、實際載板硬體綁定及重啟自動載入均 PASS。未安裝藍牙模組或強制開機載入服務，已 depmod；現有模組別名自動載入即可工作。
 
 匹配 headers 位於 `/usr/src/linux-headers-6.1-rockchip`，具有 kernel.release 6.1.141 與 Module.symvers。SDK 在 cfg80211_ch_switch_started_notify 的六參數分支與此 BSP 五參數標頭不合；獨立建置副本加入 `RM27_RK3576_CSA_NOTIFY_5ARGS`，原 SDK 保留。
 
@@ -64,8 +78,11 @@ make KDIR=/usr/src/linux-headers-6.1-rockchip ARCH=arm64 \
 - `boot-investigation/failed-candidate-uboot.txt`、`synced-resource-display-crash.txt`：兩次具體 U-Boot 錯誤。
 - `boot-investigation/stable-nodes-final-board-check.txt`：最終 boot hash、服務、mmc2/pwrseq/pinmux。
 - `boot-investigation/final-repeat-board-check.txt`、`final-repeat-boot.txt`：同一最終映像第二次正常重啟的板端核對及 DEBUG 日誌。
+- `carrier-uart6-20261201-201804.bin`：換載板後登入、SDIO IDs、profile 適配及聯網診斷的原始串口記錄。
+- `boot-investigation/carrier-first-dmesg.txt`、`carrier-first-check.txt`：真實模組／韌體辨識、mmc2 ios、聯網配置與重啟前 boot ID；普通帳號 ping 曾因缺 cap_net_raw 失敗，之後以 sudo 執行。
+- `boot-investigation/carrier-reboot-request.txt`、`carrier-reboot-check.txt`：sudo gateway ping 3/3、正常重啟及不同 boot ID 下自動連線／SSH／模組恢復。
 - `carrier-wifi-candidate/stable-nodes-validation.json`：最終身份與差異；同目錄保留各對照映像與建置腳本。
 - `aic-sdk/board-results/`：驅動初次失敗/修正後成功日誌、ARM64 模組及安裝核對。
 - `recovery/`：Maskrom 還原日誌；`devboard-backup-20261201/`：原版備份。
 
-沒有 commit 或 push。下一個驗收是 V0 載板上 SDIO device ID、驅動載入、Wi-Fi 取得 IP 與 SSH；仍需實板證據。
+沒有 commit 或 push。V0 載板 SDIO device ID、驅動載入、Wi-Fi 取得 IP 與 SSH 已有上述實板證據；USB-C、長時網路與後續感測器資格各自待測。
