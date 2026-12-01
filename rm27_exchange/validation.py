@@ -50,7 +50,33 @@ def read_json(path):
     return loads_json(path.read_text(encoding='utf-8'), label=str(path))
 
 
+def _finite_json_builtins(value):
+    """Fast common case; detailed diagnostics and subclasses use the old walk."""
+    kind = type(value)
+    if value is None or kind in (str, bool, int):
+        return True
+    if kind is float:
+        return math.isfinite(value)
+    if kind is list:
+        for child in value:
+            if not _finite_json_builtins(child):
+                return False
+        return True
+    if kind is dict:
+        for key, child in value.items():
+            if type(key) is not str or not _finite_json_builtins(child):
+                return False
+        return True
+    return False
+
+
 def require_json_value(value, *, path='$'):
+    """Validate finite JSON, constructing an error path only on the slow path."""
+    if not _finite_json_builtins(value):
+        _require_json_value(value, path=path)
+
+
+def _require_json_value(value, *, path):
     """Reject values that cannot be represented faithfully as finite JSON.
 
     In-memory adapter inputs need the same numeric restrictions as JSONL input;
@@ -64,13 +90,13 @@ def require_json_value(value, *, path='$'):
         return
     if isinstance(value, list):
         for index, child in enumerate(value):
-            require_json_value(child, path=f'{path}[{index}]')
+            _require_json_value(child, path=f'{path}[{index}]')
         return
     if isinstance(value, dict):
         for key, child in value.items():
             if not isinstance(key, str):
                 raise ValueError(f'{path}: JSON object member must be a string')
-            require_json_value(child, path=f'{path}.{key}')
+            _require_json_value(child, path=f'{path}.{key}')
         return
     raise ValueError(f'{path}: unsupported JSON value {type(value).__name__}')
 
