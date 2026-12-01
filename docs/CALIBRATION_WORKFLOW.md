@@ -1,12 +1,28 @@
 # 可替換模型與真機日誌接入
 
-這些入口供單機研究使用。`configs/dynamics_provisional.json` 是現有工程估計的
-顯式版本，沒有宣稱已用真機辨識；預設建置與原 G1 基線維持原路徑。
+目前真機資料主要為 PX4 ULog；完整 sysid.tools 與留段流程見
+[資料接入入口](../data/flight_logs/README.md)，機型身份與 142 g 更正見
+[機型模型目錄](../data/aircraft_models/quad-132p6g/README.md)。
+`configs/dynamics_provisional.json` 與下方 DataFlash／dock profile 屬既有研究入口，
+沒有宣稱已用真機完成辨識；原 G1 基線保留原路徑與身份。
 
-## 接收 .BIN
+## PX4 ULog 品質檢查
 
 ```bash
-python -m rm27.experiments.log_intake flight_logs/data/your-flight/original.BIN \
+python -m rm27_sim.experiments.ulog_identification quality \
+  data/flight_logs/data/your-flight/original.ulg \
+  --out artifacts/ulog-quality-new.json
+```
+
+此命令沿用 Sim owner 的只讀分析器，按 SHA-256 辨識重複檔，列出欄位、缺段和
+連續可用片段，分開報告可讀取與適合辨識的狀態。輸出檔必須尚未存在；需要 `pyulog`。
+既有實機資料的加速度更新不足以通過原 25 ms gate，應保持 BLOCKED；
+不能因軟體流程可完成或探索性擬合誤差較小就改判模型校準通過。
+
+## 歷史 DataFlash .BIN 接入
+
+```bash
+python -m rm27.experiments.log_intake data/flight_logs/data/your-flight/original.BIN \
   --source-kind real --output artifacts/intake-your-flight
 ```
 
@@ -52,7 +68,8 @@ python -m rm27.experiments.contact_probe --output artifacts/contact-probes-new
 獨立零重力球體探針驗證力的座標轉換、正背面法向投影、衝量／動量一致性
 與時間步長收斂。輸出保留粗步長失敗以及細步長結果。
 `accepted_timestep_s` 僅適用該探針，不是全場飛行或高速撞擊推薦步長。
-contact_metrics.py 提供接觸點角速度及目標運動修正；沒有內建裁判傷害閾值。
+Sim owner 的 `contact_metrics.py` 提供由重心速度、角速度與力臂導出的接觸點線速度，
+並扣除目標運動；沒有內建裁判傷害閾值。
 
 ## 資料真正能替換什麼
 
@@ -60,10 +77,10 @@ contact_metrics.py 提供接觸點角速度及目標運動修正；沒有內建�
 |---|---|---|
 | 質量、重心與慣量 | 稱重／結構量測，動態試驗輔助 | 單一 .BIN 不能唯一確定全部慣量 |
 | 推力、反應與偏航 | .BIN 姿態／角速度／輸出與台架曲線共同約束 | 推力、慣量與延遲不可任意互相補償 |
-| MTF-02P／羅盤 | .BIN 感測器、融合與外部運動參照 | 盤點不等於已完成無 GPS 融合 |
+| MTF-02P | ULog／歷史 .BIN 的感測器、融合與外部運動參照 | 盤點不等於實機光流／測距已校準；當前導航方向不依賴 GNSS／羅盤 |
 | 電池與推力下降 | 電壓／電流及不同負載的推力量測 | 目前 profile 為固定推力，尚無電壓查表模型 |
 | 碰撞恢復與結構 | 接觸台架、形變、間隙和獨立碰撞試验 | 剛體仿真無破損不能證明真機存活 |
-| OS04A10／返航標記 | 內外參、鏡頭、影像、端到端時間戳 | .BIN 不能替代相機標定及圖像 |
+| 候選相機／目標標記 | 內外參、鏡頭、影像、端到端時間戳 | 飛行日誌不能替代相機標定與配對影像；返庫不是現行主線必需條件 |
 
 所有新參數先放在獨立 profile／場景，使用保留工況驗證。只有通過的版本
 才能更新里程碑；原始 .BIN、原配置與失敗試驗保持可追溯。

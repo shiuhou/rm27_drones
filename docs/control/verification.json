@@ -1,0 +1,63 @@
+{
+  "document_version": "2026-11-28-v2",
+  "status": "PASS for the document checks declared below; no flight claim",
+  "guide": {
+    "chapters": 20,
+    "lines": 1657,
+    "size_bytes": 129916,
+    "sha256": "82a617d5355143007e2fa90101d32caa5b283a3f661f0692a844f535d2def5cf",
+    "standalone_and_packaged_identical": true
+  },
+  "document_checks": {
+    "anchors": 20,
+    "reference_ids": 25,
+    "display_math_blocks": 69,
+    "math_braces_and_environments": "PASS",
+    "markdown_fences": "PASS",
+    "image_links": "PASS",
+    "svg_xml": "PASS",
+    "source_snapshot_integrity": "PASS",
+    "repo_blob_sha_matches": 8
+  },
+  "analytic_figures": {
+    "u_m_s2": 9.848659807303733,
+    "tilt_rate_rad_s": 0.6092199464083855,
+    "D_max_m": 0.0406225774829855,
+    "delta_max_deg": 60.25511870305778,
+    "clearance_at_D45_mm": 4.377422517014493,
+    "impulse_Ns": 0.026086956521739132,
+    "post_COM_vx_m_s": 0.02608695652173912,
+    "post_omega_y_rad_s": -2.608695652173913,
+    "contact_v_normal_m_s": 1.3877787807814457e-17,
+    "contact_v_tangent_m_s": 0.10434782608695653,
+    "heading_at_psi0_deg": -18.434948822922017,
+    "heading_at_psi90_deg": 108.43494882292202,
+    "quaternion_tests": 100,
+    "status": "PASS analytic/unit identities; no flight simulation"
+  },
+  "interactive": {
+    "status": "PASS",
+    "analytic_tests": 150,
+    "viewports": [
+      288,
+      520
+    ],
+    "scenarios": [
+      "default",
+      "zero offset",
+      "max tilt",
+      "negative impact offset",
+      "restitution",
+      "negative thrust direction"
+    ],
+    "reset": "PASS",
+    "browser": "Not used; mock DOM executed all drawing handlers, SVG serialization reviewed separately"
+  },
+  "visual_review": "All four static figures and default/edge interactive SVG scenarios visually reviewed",
+  "limitations": [
+    "No full browser DOM/CSS or cross-browser certification",
+    "Math delimiter/environment checks are not a KaTeX browser render",
+    "No new RM27 simulation, firmware or flight validation"
+  ],
+  "archive_crc_validation": "Performed on final ZIP after packaging; see local delivery receipt"
+}

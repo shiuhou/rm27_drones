@@ -1,5 +1,52 @@
 # RM27 單機研究與驗收里程碑
 
+## Current PDF-aligned acceptance
+
+The season objective and scope are authoritative in [INTEGRATION.md](INTEGRATION.md).
+Platform acceptance targets RK3576 exclusively as of 2026-11-11; M3C runs
+remain historical evidence and do not satisfy RK3576 milestones.
+New-platform data quality and interfaces come first; single-contact missions and
+repeated contact/recovery are subsequent research milestones. Two complete contact
+cycles are an integration milestone, not a replacement for season reliability.
+Score vision-based target identification and relative localization, controlled
+contact by the designated underside pad at the prescribed attitude, separation,
+attitude recovery, estimation recovery, visual reacquisition and repeated mission
+success separately. Contact attitude, surface and motion criteria must be declared
+for the evaluated vehicle and configuration. Referee rules are tracked separately.
+Truth-assisted simulation, sensor-loop simulation, firmware SITL and hardware
+have separate evidence. No old numerical flight gate is silently adopted or relaxed
+for the new RK3576 platform.
+
+Historical 2026-10-30 cross-repo batch: `INTERFACE_INTEGRATION_PASS` required native serializers,
+receiver gates, actual untrained policy inference/action conversion and MAVLink
+serialization across isolated processes, followed by isolated local reconstruction.
+No estimator backend, flight or hardware qualification follows from that result.
+Commands and wire contract: [INTEGRATION.md](INTEGRATION.md#cross-repository-interface-acceptance).
+
+Validated interface batch, 2026-10-30: six native workers, 35 integration checks,
+7 interface tests and independent offline reconstruction passed. Semantic outputs
+and source/configuration identity agree. Evidence and exact version limits are in
+[report.md](../report.md). This result advances
+interfaces only; none of the historical or new flight/damage gates is promoted.
+
+Current scoped results are maintained in the [root ROADMAP](../.agents/docs/ROADMAP.md),
+[Phase 4 offline subset](../.agents/docs/PHASE4_OFFLINE.md),
+[G0](../.agents/docs/G0_HANDOVER.md),
+[Non-RL ROADMAP](../components/rm27_non_rl/.agents/docs/ROADMAP.md) and
+[Onboard ROADMAP](../onboard/.agents/docs/ROADMAP.md). G0 recorded-simulation
+admission is separate from dataset readiness; N1-A non-contact handover and the
+142 g PC PX4 flow/range first-flight script have their own named passes. None
+completes repeated contact, canonical four-Q evaluation or real flight.
+
+## Historical S0–S6 contract (2026-09-12)
+
+The remainder preserves original round-trip acceptance and results. It does not
+prescribe the new season's return-to-dock, hardware or development priorities.
+Hardware statements below describe that dated baseline: current navigation
+excludes both GNSS and compass, battery/logs have since been received, and
+OS04A10/M3C material is historical. Current choices and unknowns are maintained
+in [REAL_HARDWARE](REAL_HARDWARE.md).
+
 更新：2026-09-12。使用者決定先提高一架飛機完整任務的穩定性，再擴展數量。
 本文件是後續開發順序與驗收依據；不是已完成報告。G1/G1' 保留原名，
 本路線使用 S0–S6，避免與歷史基線混淆。
@@ -79,7 +126,7 @@ S5 變動矩陣涵蓋起始誤差、影像延遲／短暫丟失、動力與接�
 試驗報告，以外部量測評估誤差。裁判事件、結構健康或供電未量測時，
 只能標為仿真任務通過，S6 保持 deferred。
 
-## 現在的下一步
+## 歷史 S0–S6 的後續門檻
 
 S0 已完成，見 [S0_REPORT.md](S0_REPORT.md)。基地前等待點的走廊表面檢查與
 兩次 SITL 往返見 [CORRIDOR_REPORT.md](CORRIDOR_REPORT.md)。S1 尚需最後

@@ -1,6 +1,10 @@
 # 2627drone_ver1：結構判讀與單台機庫配置
 
-來源：`references/cad_raw/2627drone_ver1.STEP`。
+本頁保留第一版的檢查結果。2026-10-13 提供的最新版與含電池 150 g 重量紀錄，
+見 [26droneVer2 結構與部件判讀](CAD_DRONE_V2.md)。新版可驅動模型已放入
+模型庫，見 [仿真模型報告](DRONE_V2_SIMULATION.md)；本頁仍為第一版靜態紀錄。
+
+來源：`data/references/cad_raw/2627drone_ver1.STEP`。
 SHA-256：`2c7ef76d08ea9b51c4d9f1a429cbffa4d4002d4b5eba3fff224d1b6420480893`。
 檔頭標示 SolidWorks 2026、STEP AP203、2026-09-16。
 

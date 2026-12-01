@@ -1,6 +1,6 @@
 # Dock integration evidence — 2026-09-12
 
-Source: `references/cad_raw/dock.STEP`, SHA-256
+Source: `data/references/cad_raw/dock.STEP`, SHA-256
 `1df1750e198d7f7012ba3489cc094cba63bbb179142dca64d2f1968c354ea72f`.
 OpenCASCADE 8.0.1 via cadquery-ocp 8.0.1.0.0; MuJoCo 3.12.0.
 

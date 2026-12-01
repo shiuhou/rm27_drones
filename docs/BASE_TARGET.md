@@ -11,7 +11,7 @@ bounded portion of the candidate upper plate; its dimensions are not the full
 armor dimensions. The marker diameter is 55 mm, following the RMUC 2026 V2.2.0
 dart guidance lamp specification. Its 520 nm wavelength and approximate 10 cd
 point-source intensity are recorded but not simulated. Marker world position is
-still a configurable integration estimate based on `references/images/base.jpg` and the field
+still a configurable integration estimate based on `data/references/images/base.jpg` and the field
 model. Rendering exposed an initially occluded marker; the final position makes
 its face visible. No claim of exact pose correspondence to the photograph is made.
 
