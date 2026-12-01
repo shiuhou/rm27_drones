@@ -98,6 +98,47 @@ class SensorPacket:
 
 
 @dataclass(frozen=True)
+class PairedTranslationConfig:
+    """Declared synthetic noise approximation, not calibrated covariance.
+
+    White acceleration density approximates vibration variance / sample rate.
+    Colored filtering and attitude errors are not represented by this model.
+    """
+    external_period_s: float = .02
+    position_noise_m: float = .002
+    velocity_noise_m_s: float = .012
+    acceleration_noise_density_m2_s3: float = .00390625
+
+    def __post_init__(self):
+        for name, value in asdict(self).items():
+            if (isinstance(value, bool) or not isinstance(value, (int, float))
+                    or not math.isfinite(value) or value <= 0.):
+                raise ValueError(f'{name} must be finite and positive')
+        if time_ns(self.external_period_s) == 0:
+            raise ValueError('external period must span at least one nanosecond')
+
+    def gain(self):
+        from scipy.linalg import solve_discrete_are
+        h = self.external_period_s
+        transition = np.array([[1., h], [0., 1.]])
+        process = self.acceleration_noise_density_m2_s3 * np.array([
+            [h**3/3, h*h/2], [h*h/2, h]])
+        measurement = np.diag([self.position_noise_m**2, self.velocity_noise_m_s**2])
+        prior = solve_discrete_are(transition.T, np.eye(2), process, measurement)
+        return prior @ np.linalg.inv(prior + measurement)
+
+    def validate_producer(self, sensors):
+        """Check actual loaded producer declarations, never measurement truth."""
+        accel = sensors['imu']['accel']
+        if (sensors['translation_period_s'] != self.external_period_s
+                or sensors['position_noise_m'] != self.position_noise_m
+                or sensors['velocity_noise_m_s'] != self.velocity_noise_m_s
+                or accel['vibration_std_m_s2']**2 / accel['odr_hz']
+                != self.acceleration_noise_density_m2_s3):
+            raise ValueError('PAIRED_TRANSLATION_PRODUCER_MODEL_MISMATCH')
+
+
+@dataclass(frozen=True)
 class SensorEstimatorConfig:
     imu_gap_s: float = .010
     external_max_age_s: float = .05
@@ -107,6 +148,7 @@ class SensorEstimatorConfig:
     # Existing M3 gains: all three axes, explicitly external p/v, not optical flow.
     alpha_position: float = EstimatorConfig().alpha_tof
     alpha_velocity: float = EstimatorConfig().alpha_flow
+    paired_translation: PairedTranslationConfig | None = None
 
     def __post_init__(self):
         for name in ('imu_gap_s', 'external_max_age_s', 'history_s'):
@@ -118,6 +160,10 @@ class SensorEstimatorConfig:
             raise ValueError('history must cover the IMU gap interval')
         if self.alpha_position != .5 or self.alpha_velocity != .35:
             raise ValueError('this experiment preserves existing M3 complementary gains')
+        if self.paired_translation is not None and (
+                not isinstance(self.paired_translation, PairedTranslationConfig)
+                or self.external_frame_registration is None):
+            raise ValueError('paired translation requires a declared model and frame registration')
         if self.external_frame_registration is not None and (
                 not isinstance(self.external_frame_registration, str)
                 or not self.external_frame_registration.strip()):
@@ -190,6 +236,21 @@ class SensorOnlyEstimator:
         self.rejections = []
         self.accepted_packets = 0
         self.replayed_event_groups = 0
+        # Gain construction is outside the timed runtime update. The one-shot
+        # boundary changes only future acquisition corrections, never history.
+        self.paired_translation_gain = (None if self.config.paired_translation is None
+                                        else self.config.paired_translation.gain())
+        self.paired_translation_activation_ns = None
+
+    def activate_paired_translation(self, now_s):
+        boundary = time_ns(now_s)
+        if (self.paired_translation_gain is None
+                or self.paired_translation_activation_ns is not None or boundary != self._now):
+            raise RuntimeError('INVALID_PAIRED_TRANSLATION_ACTIVATION')
+        if any(not isinstance(event[2], tuple) and event[2].kind == 'external'
+               and event[0] >= boundary for event in self._events):
+            raise RuntimeError('ACTIVATION_ACQUISITION_ALREADY_CORRECTED')
+        self.paired_translation_activation_ns = boundary
 
     def _clock(self, now_s):
         now = time_ns(now_s)
@@ -262,11 +323,13 @@ class SensorOnlyEstimator:
         self._dirty = now if self._dirty is None else min(self._dirty, now)
         self._latched_faults.clear()
 
-    def initialize_flight_history(self, records, *, now_s):
+    def initialize_flight_history(self, records, *, now_s, gyro_bias_rad_s=None,
+                                  command_history=None, actuator_model=None):
         from .asm2_flight_alignment import solve_alignment
 
         now = self._clock(now_s)
-        result = solve_alignment(records, now_s=now_s)
+        result = solve_alignment(records, now_s=now_s, gyro_bias_rad_s=gyro_bias_rad_s,
+                                 command_history=command_history, actuator_model=actuator_model)
         if result is None:
             return None
         acquired = time_ns(result.acquisition_s)
@@ -279,7 +342,11 @@ class SensorOnlyEstimator:
         return dict(acquisition_s=result.acquisition_s, delivery_s=result.delivery_s,
                     residual_m_s=result.residual_m_s, excitation_ratio=result.excitation_ratio,
                     intervals=result.intervals, covariance=None,
-                    integrity='SENSOR_CONSISTENCY_NOT_CALIBRATED_CONFIDENCE')
+                    integrity='SENSOR_CONSISTENCY_NOT_CALIBRATED_CONFIDENCE',
+                    force_reference=result.force_reference,
+                    measured_residual_m_s=result.measured_residual_m_s,
+                    measured_excitation_ratio=result.measured_excitation_ratio,
+                    force_evidence=result.force_evidence)
 
     @staticmethod
     def _fault(context, reason):
@@ -381,8 +448,19 @@ class SensorOnlyEstimator:
         elif (packet.kind == 'external' and context.time > context.barrier
               and self.config.external_frame_registration is not None):
             position, velocity = packet.value
-            context.core.position += self.config.alpha_position * (np.asarray(position) - context.core.position)
-            context.core.velocity += self.config.alpha_velocity * (np.asarray(velocity) - context.core.velocity)
+            if (self.paired_translation_activation_ns is not None
+                    and context.time >= self.paired_translation_activation_ns):
+                if (context.external is None or context.external_epoch != context.epoch
+                        or time_ns(context.external.acquisition_s) <= context.barrier
+                        or time_ns(packet.acquisition_s) - time_ns(context.external.acquisition_s)
+                        != time_ns(self.config.paired_translation.external_period_s)):
+                    raise ValueError('PAIRED_TRANSLATION_EXTERNAL_PERIOD_CHANGED')
+                prior = np.array([context.core.position.copy(), context.core.velocity.copy()])
+                corrected = prior + self.paired_translation_gain @ (np.asarray(packet.value) - prior)
+                context.core.position, context.core.velocity = corrected
+            else:
+                context.core.position += self.config.alpha_position * (np.asarray(position) - context.core.position)
+                context.core.velocity += self.config.alpha_velocity * (np.asarray(velocity) - context.core.velocity)
             context.external = packet
             context.external_epoch = context.epoch
         if context.gyro is not None:
@@ -464,6 +542,19 @@ class SensorOnlyEstimator:
             'position': channel(context.external, translation_valid, translation_reasons, 'local_navigation'),
             'velocity': channel(context.external, translation_valid, translation_reasons, 'local_navigation'),
         }
+        # Conservative expiry of this delivered context if it is held without
+        # new packets. Inclusive integer clocks match _advance's strict > tests;
+        # these are freshness limits, not calibrated uncertainty bounds.
+        gyro_until = (None if context.gyro is None else
+                      time_ns(context.gyro.acquisition_s) + time_ns(self.config.imu_gap_s))
+        translation_until = (None if context.accel is None or context.external is None
+                             or gyro_until is None else min(gyro_until,
+            time_ns(context.accel.acquisition_s) + time_ns(self.config.imu_gap_s),
+            time_ns(context.external.acquisition_s) + time_ns(self.config.external_max_age_s)))
+        for name, value in channels.items():
+            value['held_context_valid_through_ns'] = (
+                gyro_until if name in ('attitude', 'body_rate') else translation_until
+            ) if value['valid'] else None
         channels['body_rate']['represented_s'] = (None if context.gyro is None
                                                     else context.gyro.acquisition_s)
         # Body rate is a raw sample channel, including flagged invalid samples.
@@ -497,3 +588,105 @@ class SensorOnlyEstimator:
 
 # Short public name used by the independent offline runner.
 SensorEstimator = SensorOnlyEstimator
+
+
+class GyroFilterPhaseLead:
+    """Causal first-order reconstruction for a declared gyro filter chain.
+
+    This corrects the published attitude/rate, not the complementary core's
+    translation or its registration. The model delay is determined by filter
+    coefficients, never fitted to truth. It is a low-frequency approximation;
+    clipping, gaps and impact discontinuities do not gain confidence from it.
+    """
+
+    def __init__(self, filters, *, imu_gap_s=.010):
+        from rm27_contact_physics.px4_rate import LowPass2p
+        required = {'sample_hz', 'internal_cutoff_hz', 'software_cutoff_hz'}
+        if not isinstance(filters, Mapping) or set(filters) != required:
+            raise ValueError('INVALID_GYRO_FILTER_METADATA')
+        values = list(filters.values())
+        if (any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in values)
+                or not np.isfinite(values).all()):
+            raise ValueError('INVALID_GYRO_FILTER_METADATA')
+        hz = float(filters['sample_hz'])
+        cutoffs = [float(filters[k]) for k in ('internal_cutoff_hz', 'software_cutoff_hz')]
+        if hz <= 0. or any(c <= 0. or c >= hz/2. for c in cutoffs):
+            raise ValueError('INVALID_GYRO_FILTER_METADATA')
+        if isinstance(imu_gap_s, bool) or not math.isfinite(imu_gap_s) or imu_gap_s <= 0.:
+            raise ValueError('INVALID_GYRO_PHASE_GAP')
+        self.filters = dict(filters)
+        self.imu_gap_s = float(imu_gap_s)
+        delay_samples = 0.
+        for cutoff in cutoffs:
+            filt = LowPass2p(hz, cutoff)
+            b, a = filt.b, np.r_[1., filt.a]
+            delay_samples += float(np.arange(3)@b/b.sum()-np.arange(3)@a/a.sum())
+        self.delay_s = delay_samples/hz
+        self.samples = []
+        self.epoch = None
+        self.barrier_ns = -1
+
+    def observe(self, packet):
+        """Retain only delivered, estimator-accepted gyro packets at the caller."""
+        packet = packet if isinstance(packet, SensorPacket) else SensorPacket.from_mapping(packet)
+        if packet.kind != 'gyro':
+            return
+        # An old acquisition cannot replace a newer rate or derivative bracket.
+        if self.samples and time_ns(packet.acquisition_s) <= time_ns(self.samples[-1].acquisition_s):
+            return
+        self.samples.append(packet)
+        self.samples = self.samples[-2:]
+
+    def apply(self, estimate):
+        from scipy.spatial.transform import Rotation
+        result = deepcopy(estimate)
+        now, epoch = float(estimate['state_time_s']), estimate['epoch_id']
+        now_ns = time_ns(now)
+        reason = None
+        if self.epoch is not None and epoch != self.epoch:
+            self.samples = []
+            self.barrier_ns = now_ns
+            reason = 'EPOCH_CHANGED_REACQUIRE_GYRO'
+        self.epoch = epoch
+        channels = estimate['channels']
+        if reason is None and (not estimate['world_alignment_observed'] or
+                not all(channels[k]['valid'] for k in ('attitude', 'body_rate'))):
+            reason = 'ORIGINAL_ESTIMATE_NOT_VALID'
+        if reason is None and len(self.samples) < 2:
+            reason = 'CONSECUTIVE_GYRO_REQUIRED'
+        if reason is None:
+            previous, latest = self.samples
+            first_ns, last_ns = time_ns(previous.acquisition_s), time_ns(latest.acquisition_s)
+            interval = (last_ns-first_ns)/_NS
+            if (not previous.valid or previous.clipped or not latest.valid or latest.clipped):
+                reason = 'GYRO_INVALID_OR_CLIPPED'
+            elif (first_ns < self.barrier_ns or last_ns-first_ns > time_ns(self.imu_gap_s)
+                    or now_ns-last_ns > time_ns(self.imu_gap_s)):
+                reason = 'GYRO_GAP_OR_STALE'
+            elif any(time_ns(p.acquisition_s) > now_ns or time_ns(p.delivery_s) > now_ns
+                     for p in self.samples):
+                reason = 'GYRO_NOT_AVAILABLE'
+            elif time_ns(latest.acquisition_s) != time_ns(channels['body_rate']['acquisition_s']):
+                reason = 'GYRO_ESTIMATE_SAMPLE_MISMATCH'
+            elif not np.array_equal(np.asarray(latest.value), estimate['angular_velocity_body_rad_s']):
+                reason = 'GYRO_ESTIMATE_VALUE_MISMATCH'
+        diagnostic = dict(applied=reason is None, reason=reason, delay_s=self.delay_s,
+            method='DECLARED_FILTER_DC_FIRST_ORDER_CAUSAL_PHASE_LEAD',
+            source='RECONSTRUCTED_SYNTHETIC_FILTER_MODEL_NOT_FRESH_MEASUREMENT',
+            filters=self.filters, covariance='UNAVAILABLE_NOT_CALIBRATED',
+            translation='UNCHANGED_COMPLEMENTARY_CORE_NOT_PHASE_COMPENSATED',
+            validity='ORIGINAL_FLAGS_RETAINED_NO_INTEGRITY_UPGRADE')
+        if reason is None:
+            omega = np.asarray(latest.value)
+            alpha = (omega-np.asarray(previous.value))/interval
+            rotation = np.asarray(estimate['rotation_body_to_local'])
+            result['rotation_body_to_local'] = (
+                rotation@Rotation.from_rotvec(self.delay_s*omega).as_matrix()).tolist()
+            result['angular_velocity_body_rad_s'] = (omega+self.delay_s*alpha).tolist()
+            diagnostic.update(acquisition_bracket_s=[previous.acquisition_s, latest.acquisition_s],
+                              available_s=max(previous.delivery_s, latest.delivery_s), represented_s=now)
+            for name in ('attitude', 'body_rate'):
+                result['channels'][name].update(represented_s=now,
+                    reconstruction=diagnostic['method'], trusted=False)
+        result['gyro_filter_phase_lead'] = diagnostic
+        return result

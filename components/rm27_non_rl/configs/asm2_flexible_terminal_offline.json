@@ -1,0 +1,20 @@
+{
+  "experiment": "handoff_v2_E_tangential_velocity",
+  "baseline": "artifacts/asm2_handover/r33_coordinated_01/a.json",
+  "tangent_speeds_m_s": [0.12, 0.08, 0.04],
+  "baseline_tangent_speed_m_s": 0.12,
+  "primary_variable": "contact_planning.slope_speed_m_s and its release-profile overrides",
+  "rationale": "Reduce downslope release velocity and its short-coast kinetic burden while preserving the fixed normal contact state and all existing constraints.",
+  "selection_rule": "Original precheck AND independent sampled precontact checks AND scene enclosure; rank lower 40 ms gravity-coast speed squared, tie-break larger existing footprint reserve. Select a changed candidate only if its proxy is lower than the passing baseline. No recovery qualification or runtime adoption.",
+  "dense_sample_dt_s": 0.001,
+  "scene_sample_dt_s": 0.005,
+  "scene_query_wall_s": 30.0,
+  "maximum_terminal_choices": 3,
+  "maximum_inherited_profiles_per_choice": 2,
+  "coefficient_refits": 0,
+  "native_rollout_budget": 0,
+  "previous_r33_native_rollouts": 2,
+  "r33_historical_total_budget": 12,
+  "postimpact_prediction": "UNKNOWN: neither a validated contact impulse map nor a qualified sensor-driven recovery forecast is available; do not call native_forecast",
+  "independent_heldout": false
+}

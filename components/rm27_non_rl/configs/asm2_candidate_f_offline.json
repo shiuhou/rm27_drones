@@ -1,0 +1,13 @@
+{
+  "terminal_tangent_m_s": [0.08, 0.04],
+  "midpoint_position_delta_m": [-0.012, -0.008, -0.004, 0.0, 0.004, 0.008, 0.012],
+  "midpoint_velocity_delta_m_s": [-0.06, -0.04, -0.02, 0.0, 0.02, 0.04, 0.06],
+  "profile_index": 0,
+  "maximum_candidates": 98,
+  "total_wall_s": 600,
+  "candidate_wall_s": 30,
+  "dense_dt_s": 0.001,
+  "scene_dt_s": 0.005,
+  "native_budget": 0,
+  "ranking": "All original and independent gates pass; lower 40ms coast speed squared, then larger footprint reserve, then smaller normalized shape change. Improvement over archived A required. No recovery success claim."
+}
