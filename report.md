@@ -4,9 +4,9 @@
 
 ## 最新進展摘要（2026-11-26 ～ 2026-12-01）
 
-- **RK3576 開發板／V0 自製載板對照與 UART6／Wi-Fi 準備（2026-11-30 ～ 12-01）：**
-  - 原開發板透過 USB ADB（`2207:0006`、`25424509c9c7cb95`）與 SSH（`10.4.134.105`）確認 Linux 6.1.141 ARM64、`earlycon`/`console` 在 `ttyFIQ0`（UART0），而 `ttyS6`（UART6，`0x2ad90000`）僅為一般串口而非 boot console。已於原開發板建立 `/etc/systemd/system/serial-getty@ttyS6.service.d/override.conf`（`115200 8N1` `agetty` 登入，未改共享 template／bootargs／DT，實體 USB-TTL 收發待測；後續若供 PX4 通訊須先停用）。
-  - 自製 V0 載板首次換板對照時主機 `lsusb` 未見 `2207`、ADB 與舊 IP SSH 無回應，尚待以相同線材與 UART 診斷區分供電／啟動／USB CC 或配置差異。板端已預裝 AIC8800 SDIO 驅動（`aic8800_bsp.ko`、`aic8800_fdrv.ko`）與 86 個韌體檔並核對 SHA-256（詳見 [docs/notes/rk3576_carrier_wifi.md](docs/notes/rk3576_carrier_wifi.md)）；V0 原理圖與 PCB CAD 已歸檔至 `data/hardware/rk3576_carrier_v0/`，YR7635 參考包位於 `data/hardware/yr7635_rk3576/raw/`（[docs/REAL_HARDWARE.md](docs/REAL_HARDWARE.md)）。
+- **RK3576／V0 自製載板實測點亮、UART6 與 AIC8800 Wi-Fi／SSH 重啟驗收（2026-11-30 ～ 12-01）：**
+  - **V0 自製載板 + YR7635 核心板（`rk1`）實測 PASS：** 透過 UART6（`115200 8N1`）登入 Debian 12 / Linux 6.1.141；`BL-M8800DS2` SDIO 枚舉（`C8A1:0082`／`0182`，驅動辨識 `AIC8800D80`，4-bit 50 MHz、`GPIO0_C5` 使能）、`aic8800_bsp`/`aic8800_fdrv` 自動載入、`wlan0` Wi-Fi 聯網及工作站 `ssh rk1`（當次 `10.4.178.206`）實測通過，且單次載板正常重啟後無需人工介入即恢復 Wi-Fi 與 SSH（boot ID 確認變更）。
+  - **工具化與硬體邊界：** Type-C 決定交由硬體組改版重畫，現階段軟體調試以 SSH／UART6 為主；離線可重現 boot DTB 修補工具已收斂至 [deploy/rk3576/carrier_v0/](deploy/rk3576/carrier_v0/README.md)（重建映像與實板成功映像逐 byte 相同），AIC SDK 清單存於 [data/hardware/aic8800_sdio/](data/hardware/aic8800_sdio/README.md)，完整調試紀錄見 [docs/notes/rk3576_carrier_wifi.md](docs/notes/rk3576_carrier_wifi.md)。長時網路穩定度、吞吐量與相機／IMU／VIO 仍待測。
 - **自主任務 `main` 發布與本機閉環／效能邊界（2026-11-30）：**
   - 經授權已完成三倉非強制快進發布至遠端 `main`（root `a1c5ff5`、Sim `1a1efa1`、PX4 `2786973`；發布檢查 root 332 PASS、Sim 219 PASS、PX4 43 PASS）。
   - 本機閉環（142 g ASM2、PX4 v1.17 SITL、無 GNSS／羅盤）：無羅盤首飛 `autonomy-first-flight-03` **PASS**（65.223 s，穩定窗最大 XY 5.083 cm）、簡化標記非接觸視覺任務 `autonomy-visual-02` **PASS**（74.888 s）、保存參考 `autonomy-reference-03`/`04` **PASS**（4 cm／1 s 運動 + 2 s 保持最大三維誤差 7.940 mm／8.703 mm，167/167 被動決策視圖與 G0 准入通過）；但 `mtf_no_mag` 近地預檢 **FAIL**（停地 ray ~1.986 cm 低於 8 cm 下限），原場地 `autonomy-visual-native-01` 因碰撞耗時（約 0.159× 即時）於解鎖前 `stale_position` **FAIL**。
@@ -32,7 +32,7 @@
 | RL | 獨立 `state_flight_working_v1` PPO 通過 Hover 19/19、±0.20 m Shift 4/4；E0／E1-A 工程接口通過 | Ver2 受控接觸已學會（Stage 1-A 0/19）、多 seed 穩健或直接 body-rate 內環 |
 | PX4 與 Onboard | 真實 PX4 v1.17 SITL；142 g ASM2 無羅盤首飛、簡化視覺停距與 4 cm 保存參考保持（<9 mm）PASS | MTF 近地起飛預檢、原場地即時閉環、真實 VIO 融合或實機自主飛行 |
 | VIO / SLAM | OpenVINS 離線／回放管線與幾何轉換測試 PASS；板端 KLT 前端幀率量測 | 相機–IMU 時序與外參標定通過（`VIO-P`/`S0` 仍 `PARTIAL`，adapter `INVALID`）、板端完整 SLAM 實時 |
-| Tracking / RK3576 硬體 | PC/SITL 1.3 m 視覺停距、C++ 綠燈檢測器重構、原開發板 ADB／UART6 getty／AIC8800 預裝完成 | 自製 V0 載板上電與 USB/UART 實測通過、RK3576 實拍高召回率與 15–25 m 捕獲 |
+| Tracking / RK3576 硬體 | PC/SITL 1.3 m 視覺停距、C++ 綠燈檢測器重構、V0 載板（`rk1`）UART6 + AIC8800 SDIO Wi-Fi／SSH 與單次重啟自動重連 PASS | V0 載板改版 Type-C、長時網路穩定、OS04A10／ICM-45686 實板接入、實拍高召回率與 15–25 m 捕獲 |
 | MJCF | ASM2 142 g（3,522 簡化碰撞／15 接觸片）、機庫與可動基地滑台資產 | 可見幾何全部具備經驗證碰撞，或接觸／材料參數已實測 |
 
 **最重要的閱讀原則：不同飛機、場地、控制器、導航輸入、驗收門檻的成功不能相加成完整能力。** 仿真真值不是相機定位；錄製輸入精確回放不是另一次獨立閉環飛行；單趟診斷通過不替代擾動與重複性驗收。
@@ -70,7 +70,7 @@
 
 ## 5. 優先研究問題與目前缺口
 
-1. **V0 自製載板硬體點亮與通訊閉環：** 以相同線材與獨立調試串口核對 V0 載板供電、核心啟動、USB ADB、UART6 收發與 AIC8800 SDIO Wi-Fi 綁定，再推進 RK3576→PX4 FF1 實連測試。
+1. **V0 載板外設接入與 RK3576→PX4 通訊閉環：** 在 V0 載板（`rk1`）Wi-Fi／SSH 已打通基礎上（若將 UART6 改供 PX4 通訊須先停用 `ttyS6` getty），推進 RK3576→PX4 FF1 實連測試及 OS04A10／ICM-45686 實板驗證。
 2. **原場地碰撞即時性與跨場景錄製缺口：** 解決 3,522 碰撞幾何在原生完整場地超出 1 ms 步長預算的問題，並取得同趟兼具 PX4 狀態與原生目標場景的閉環資料以解鎖 terminal search。
 3. **ASM2 Non-RL 撞後恢復與 30 ms Query 收斂：** 壓低單一 C5 query pre-scene／scene 計算耗時至 30 ms 內，解決離板速度上限與無特權撞後 1 秒穩定恢復矛盾。
 4. **RK3576 真實感知管線（H0～H10）：** 完成可追溯 Camera + raw IMU 同步採集、外參／時偏標定、PC→板端 OpenVINS 驗證，並改善實拍綠燈檢測召回率與原生鏡片重獲能力。
