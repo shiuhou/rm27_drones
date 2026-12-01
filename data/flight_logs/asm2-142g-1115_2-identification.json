@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "mass_kg": 0.142,
+  "mass_provenance": "User confirmed 142 g including wires and screws; same aircraft and ASM2 COM",
+  "protected_sha256": {
+    "../shared_aircraft/aircraft.json": "c818545af9cc3c96af7491366464428c40f5b305cddd7696ed19d5e54b4d0621",
+    "../shared_aircraft/v1.0.0/models/asm2_isaac_proxy.xml": "2356bc3f8372fe14002521a82d4a9533867c688f8ed3d13cf172c74e17905ae4",
+    "../shared_aircraft/v1.0.0/models/plant.json": "f4a5c52e8c06de893d3dc99b5544ba4408f03eed812bee52b595ee52db860b08",
+    "../shared_aircraft/v1.0.0/assets/asm2/source/metadata/mass_properties.json": "313593c862557802d974c000275e04e9326d185ed2e7eca24a6fbd2d53f2e897",
+    "../aircraft_models/quad-132p6g/models/v0.1.0/plant.py": "663e724fbce4b10812e41922879cac91748cf396abd6f4a7dd14c6b6a4de7cfb",
+    "../aircraft_models/quad-132p6g/models/v0.1.0/profile.xml": "b1b83d9f57e35fdb769eb782ff030f758c7df2930dd4cc935245b442fdc17e82"
+  },
+  "logs": [
+    {
+      "id": "flight1115_2",
+      "path": "data/2026-11-18_asm2-142g_1115_2/1115_2.ulg",
+      "sha256": "c40f5a0497d5989000c8b7a1f2dc1aff5e2e1a5b4a7ac7a095912486c56c4ff9",
+      "fit_thrust": true,
+      "fit": [
+        [
+          5.5,
+          13.5
+        ],
+        [
+          20,
+          28
+        ],
+        [
+          50,
+          59
+        ],
+        [
+          62,
+          66
+        ],
+        [
+          80,
+          88
+        ],
+        [
+          100,
+          105
+        ]
+      ],
+      "validation": [
+        [
+          14.5,
+          18.5
+        ],
+        [
+          30,
+          35
+        ],
+        [
+          66.5,
+          69.5
+        ],
+        [
+          89,
+          93
+        ],
+        [
+          106,
+          113
+        ]
+      ]
+    }
+  ],
+  "validation_notes": "Single-flight held-out times; existing 25 ms acceleration gate is BLOCKED. Separate native-sample thrust scoring and exploratory physics replay only."
+}
+

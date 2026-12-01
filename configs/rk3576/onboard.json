@@ -1,0 +1,5 @@
+{
+  "schema_version": 1,
+  "profile": "rk3576_p0",
+  "mavlink_mode": "receive_only"
+}

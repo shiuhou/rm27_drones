@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "mass_kg": 0.1326,
+  "profile": "../aircraft_models/quad-132p6g/models/v0.1.0/plant.py",
+  "mass_properties": "../shared_aircraft/v1.0.0/assets/asm2/source/metadata/mass_properties.json",
+  "protected_sha256": {
+    "../aircraft_models/quad-132p6g/models/v0.1.0/plant.py": "663e724fbce4b10812e41922879cac91748cf396abd6f4a7dd14c6b6a4de7cfb",
+    "../aircraft_models/quad-132p6g/models/v0.1.0/profile.xml": "b1b83d9f57e35fdb769eb782ff030f758c7df2930dd4cc935245b442fdc17e82",
+    "../shared_aircraft/aircraft.json": "c818545af9cc3c96af7491366464428c40f5b305cddd7696ed19d5e54b4d0621",
+    "../shared_aircraft/v1.0.0/models/asm2_isaac_proxy.xml": "2356bc3f8372fe14002521a82d4a9533867c688f8ed3d13cf172c74e17905ae4",
+    "../shared_aircraft/v1.0.0/models/plant.json": "f4a5c52e8c06de893d3dc99b5544ba4408f03eed812bee52b595ee52db860b08",
+    "../shared_aircraft/v1.0.0/assets/asm2/source/metadata/mass_properties.json": "313593c862557802d974c000275e04e9326d185ed2e7eca24a6fbd2d53f2e897"
+  },
+  "logs": [
+    {
+      "id": "z",
+      "path": "data/2026-11-13_quad-132p6g_sysid/1113_z.ulg",
+      "sha256": "9b0f34b71bd88327e4e5bffa99861522ee8cdc0aee5a29a77a2ba4e4f3808e77",
+      "fit_thrust": true,
+      "fit": [[15.8, 19.3], [23.8, 37.8]],
+      "validation": [[11.8, 15.3], [19.5, 21.8]]
+    },
+    {
+      "id": "roll_pitch",
+      "path": "data/2026-11-13_quad-132p6g_sysid/1113_roll_pitch.ulg",
+      "sha256": "b7ffb4ba451979e4a4d2d8597c9912bb19dd964945495aaa645131fc8d5304fc",
+      "fit_thrust": false,
+      "fit": [[11.8, 21.8], [29.8, 45.8]],
+      "validation": [[23.8, 28.8], [48.8, 51.8]]
+    },
+    {
+      "id": "yaw",
+      "path": "data/2026-11-13_quad-132p6g_sysid/1113_yaw.ulg",
+      "sha256": "123218c28e174313d6d2793ee479c3673c83301e78991f9489dc3b8a72d67ee4",
+      "fit_thrust": false,
+      "fit": [[35.8, 40.8], [52.8, 61.8]],
+      "validation": [[69.8, 73.8]]
+    }
+  ]
+}

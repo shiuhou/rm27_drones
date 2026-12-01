@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "batch_manifest": "asm2-142g-1115_2-identification.json",
+  "site_url": "https://sysid.tools/",
+  "expected_wasm_sha256": "b35d52e054694bec34e6623fcf47b2c581d49e8875b16214c3d8a065a18511e2",
+  "model": {
+    "mass": 0.142,
+    "gravity": 9.81,
+    "rotor_positions": [
+      [
+        0.0275,
+        -0.041,
+        0.001444726566396
+      ],
+      [
+        -0.0275,
+        0.041,
+        0.001444726566396
+      ],
+      [
+        0.0275,
+        0.041,
+        0.001444726566396
+      ],
+      [
+        -0.0275,
+        -0.041,
+        0.001444726566396
+      ]
+    ],
+    "rotor_thrust_directions": [
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ],
+    "rotor_torque_directions": [
+      [
+        0,
+        0,
+        -1
+      ],
+      [
+        0,
+        0,
+        -1
+      ],
+      [
+        0,
+        0,
+        1
+      ],
+      [
+        0,
+        0,
+        1
+      ]
+    ]
+  },
+  "geometry_provenance": "ASM2 CAD centers about existing COM in FLU, PX4 motor order. User: 142 g includes wires and screws. Logged allocator positions FRD +/-0.030,+/-0.040,0 differ from physical CAD; retained separately.",
+  "fit_roles": {
+    "thrust": [
+      "flight1115_2"
+    ],
+    "roll_pitch": [
+      "flight1115_2"
+    ],
+    "yaw": [
+      "flight1115_2"
+    ]
+  },
+  "tau_scan": {
+    "start_s": 0.005,
+    "end_s": 0.2,
+    "steps": 100,
+    "exponents": [
+      false,
+      true,
+      true
+    ]
+  },
+  "inertia_ratio": 1.879,
+  "inertia_ratio_provenance": "Original website default retained for comparability; Izz is extrapolated, not measured"
+}
+

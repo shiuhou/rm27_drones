@@ -13,7 +13,7 @@
 	url = https://github.com/shiuhou/rm27_drones.git
 	branch = components/mujoco-uav-ardupilot
 [submodule "rm27/perception/vision/maixcam2_dart_vision"]
-	path = rm27/perception/vision/maixcam2_dart_vision
+	path = rm27/perception/vision/rm27_tracking_m3c
 	url = https://github.com/blademaster679/maixcam2_dart_vision.git
 	branch = main
 [submodule "rm27/simulation/field/rmuc2026_battlefield_mjcf"]
@@ -43,7 +43,8 @@
 	path = components/rm_mjcf
 	url = https://github.com/CosmosMount/rm_mjcf.git
 	branch = main
-[submodule "components/rm27_tracking"]
-	path = components/rm27_tracking
-	url = https://github.com/shiuhou/rm27_tracking.git
+
+[submodule "components/rm27_tracking_rk3576"]
+	path = components/rm27_tracking_rk3576
+	url = https://github.com/shiuhou/rm27_tracking_rk3576.git
 	branch = main

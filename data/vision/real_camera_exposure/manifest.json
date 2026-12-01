@@ -1,0 +1,298 @@
+{
+  "schema_version": 1,
+  "dataset_id": "rm27-real-camera-exposure-01",
+  "intake_utc": "2026-11-02T19:30:28.018552+00:00",
+  "description": "User-provided real drone camera MP4 clips with differing exposure settings",
+  "user_report": {
+    "exposure_us_values": [
+      1500,
+      2500,
+      2500,
+      3000
+    ],
+    "gain_mode": "LCG",
+    "gain_multiplier": 1.0,
+    "exposure_filename_mapping": "unknown_user_forgot_mapping",
+    "exposure_note": "Exposure values apply to the batch as a multiset; no individual filename mapping is known. Do not assign by lexical order or image brightness."
+  },
+  "limits": {
+    "sensor_clock_verified": false,
+    "exposure_timestamp_verified": false,
+    "capture_frame_drops_measurable": false,
+    "synchronized_imu_provided": false,
+    "matched_camera_calibration_provided": false,
+    "ground_truth_provided": false,
+    "vio_dataset_qualified": false,
+    "reencoding_or_forwarding_history_verified": false
+  },
+  "validation_environment": {
+    "python": "3.12.3",
+    "opencv": "5.0.0",
+    "decoder_backend": "FFMPEG",
+    "decoder_threads": 1,
+    "machine": "x86_64",
+    "shared_pipeline": "rm27_tracking 0.3.0; OpenCV 5.0.0; host-only"
+  },
+  "clips": [
+    {
+      "id": "clip01",
+      "original_filename": "file_v3_00172_037e73f1-eea4-4d17-8111-eadd29e25eag_b19d514a-c6c6-4dc4-9a6b-facf6c517789.mp4",
+      "path": "raw/file_v3_00172_037e73f1-eea4-4d17-8111-eadd29e25eag_b19d514a-c6c6-4dc4-9a6b-facf6c517789.mp4",
+      "size_bytes": 18377147,
+      "sha256": "a4e31cad92a64834457c9410b2c00478a25f5d0db242e0789522620b7ac0bcb0",
+      "source_workspace_path": "file_v3_00172_037e73f1-eea4-4d17-8111-eadd29e25eag_b19d514a-c6c6-4dc4-9a6b-facf6c517789.mp4",
+      "capture": {
+        "provenance": "user_report",
+        "camera_sensor": null,
+        "camera_platform": null,
+        "lens": null,
+        "exposure_us": null,
+        "gain_mode": "LCG",
+        "gain_multiplier": 1.0,
+        "settings_frame_synchronized": false,
+        "reencoding_or_forwarding_history": null
+      },
+      "encoded_video": {
+        "width": 1344,
+        "height": 760,
+        "reported_fps": 180.0,
+        "reported_frame_count": 5505,
+        "nominal_duration_s": 30.583333333333332,
+        "decoder_fourcc": "h264"
+      },
+      "validation": {
+        "status": "PASS",
+        "method": "OpenCV sequential read to EOF; decoded count equals reported count; native dimensions verified on every frame",
+        "decoded_frame_count": 5505,
+        "sample_pixel_hashes": [
+          {
+            "frame_index": 0,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "6b66f481f688d4fb8818ea910996f6834a8921342cc99275a604695fc6593f89"
+          },
+          {
+            "frame_index": 2752,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "ec6e85b54777302be9463300ac1307dee10235fc480eac87ea0e299ac783f031"
+          },
+          {
+            "frame_index": 5504,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "55877367252ec108779d81a71aec74678dadf4c726fc0329cf913f32ec7da11a"
+          }
+        ],
+        "relocation_verified": "Original inode/size/mtime retained; Projects filename resolves through relative symlink; pre-move SHA256 rechecked",
+        "shared_pipeline_smoke": {
+          "status": "PASS",
+          "entry": "rm27_tracking.replay.run",
+          "processed_frames": 8,
+          "processing": {
+            "width": 320,
+            "height": 240,
+            "grayscale": true
+          },
+          "post_relocation_file_sha256_verified": true
+        }
+      }
+    },
+    {
+      "id": "clip02",
+      "original_filename": "file_v3_00172_0b6dad32-fcd7-466c-bf53-9c998c7914fg_6b22803e-a6c0-470f-ac72-42a309b43b2b.mp4",
+      "path": "raw/file_v3_00172_0b6dad32-fcd7-466c-bf53-9c998c7914fg_6b22803e-a6c0-470f-ac72-42a309b43b2b.mp4",
+      "size_bytes": 300476543,
+      "sha256": "0bf919e303e16828db423ea0ca23a8f3364b49ce7ba358d74373ed6b445bdcba",
+      "source_workspace_path": "file_v3_00172_0b6dad32-fcd7-466c-bf53-9c998c7914fg_6b22803e-a6c0-470f-ac72-42a309b43b2b.mp4",
+      "capture": {
+        "provenance": "user_report",
+        "camera_sensor": null,
+        "camera_platform": null,
+        "lens": null,
+        "exposure_us": null,
+        "gain_mode": "LCG",
+        "gain_multiplier": 1.0,
+        "settings_frame_synchronized": false,
+        "reencoding_or_forwarding_history": null
+      },
+      "encoded_video": {
+        "width": 1344,
+        "height": 760,
+        "reported_fps": 180.0,
+        "reported_frame_count": 17987,
+        "nominal_duration_s": 99.92777777777778,
+        "decoder_fourcc": "h264"
+      },
+      "validation": {
+        "status": "PASS",
+        "method": "OpenCV sequential read to EOF; decoded count equals reported count; native dimensions verified on every frame",
+        "decoded_frame_count": 17987,
+        "sample_pixel_hashes": [
+          {
+            "frame_index": 0,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "889705952d6461b764ab428ea5290202e996d54602329f43852f7a024b4e559f"
+          },
+          {
+            "frame_index": 8993,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "f183d26fbfab94cda92864abe6bd919db9c363b76018f3f0aa3a671321c5f3ed"
+          },
+          {
+            "frame_index": 17986,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "087362675442de67ae68d882f3aa1a143d369179b3edcffdde4d2300f4646379"
+          }
+        ],
+        "relocation_verified": "Original inode/size/mtime retained; Projects filename resolves through relative symlink; pre-move SHA256 rechecked",
+        "shared_pipeline_smoke": {
+          "status": "PASS",
+          "entry": "rm27_tracking.replay.run",
+          "processed_frames": 8,
+          "processing": {
+            "width": 320,
+            "height": 240,
+            "grayscale": true
+          },
+          "post_relocation_file_sha256_verified": true
+        }
+      }
+    },
+    {
+      "id": "clip03",
+      "original_filename": "file_v3_00172_3206089d-91c1-4fd8-b269-ce242c09fc8g_1d32aeff-f7f4-4cc0-a925-b0b75a67ed39.mp4",
+      "path": "raw/file_v3_00172_3206089d-91c1-4fd8-b269-ce242c09fc8g_1d32aeff-f7f4-4cc0-a925-b0b75a67ed39.mp4",
+      "size_bytes": 168559334,
+      "sha256": "73b4d9f4214ed81c3e1ccb172b3c2c56a0b0f4f2b01553ccdfb51d38caeba9cc",
+      "source_workspace_path": "file_v3_00172_3206089d-91c1-4fd8-b269-ce242c09fc8g_1d32aeff-f7f4-4cc0-a925-b0b75a67ed39.mp4",
+      "capture": {
+        "provenance": "user_report",
+        "camera_sensor": null,
+        "camera_platform": null,
+        "lens": null,
+        "exposure_us": null,
+        "gain_mode": "LCG",
+        "gain_multiplier": 1.0,
+        "settings_frame_synchronized": false,
+        "reencoding_or_forwarding_history": null
+      },
+      "encoded_video": {
+        "width": 1344,
+        "height": 760,
+        "reported_fps": 180.0,
+        "reported_frame_count": 10079,
+        "nominal_duration_s": 55.99444444444445,
+        "decoder_fourcc": "h264"
+      },
+      "validation": {
+        "status": "PASS",
+        "method": "OpenCV sequential read to EOF; decoded count equals reported count; native dimensions verified on every frame",
+        "decoded_frame_count": 10079,
+        "sample_pixel_hashes": [
+          {
+            "frame_index": 0,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "1df3f9fb39239c17705d0e0338f4ffa243076717296ca6efcfc69bcbea4b1376"
+          },
+          {
+            "frame_index": 5039,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "e9028b6bcfc32394af29eb0434952b13809bd1dd1d50a6db372fa82595ce9978"
+          },
+          {
+            "frame_index": 10078,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "7dd5c2ec04cc4f4a4fe45f907ddcfab1e66c9de27f373b98a00465d374743069"
+          }
+        ],
+        "relocation_verified": "Original inode/size/mtime retained; Projects filename resolves through relative symlink; pre-move SHA256 rechecked",
+        "shared_pipeline_smoke": {
+          "status": "PASS",
+          "entry": "rm27_tracking.replay.run",
+          "processed_frames": 8,
+          "processing": {
+            "width": 320,
+            "height": 240,
+            "grayscale": true
+          },
+          "post_relocation_file_sha256_verified": true
+        }
+      }
+    },
+    {
+      "id": "clip04",
+      "original_filename": "file_v3_00172_554afd26-7cb2-4e5c-964d-cb67b7ec675g_b60f9f9b-be44-439f-8544-cb9c1f1ce06f.mp4",
+      "path": "raw/file_v3_00172_554afd26-7cb2-4e5c-964d-cb67b7ec675g_b60f9f9b-be44-439f-8544-cb9c1f1ce06f.mp4",
+      "size_bytes": 199158226,
+      "sha256": "9e48db1149ff9ce37a7a2941c7f983edff9d082c5e04d62b9422aa0665d68802",
+      "source_workspace_path": "file_v3_00172_554afd26-7cb2-4e5c-964d-cb67b7ec675g_b60f9f9b-be44-439f-8544-cb9c1f1ce06f.mp4",
+      "capture": {
+        "provenance": "user_report",
+        "camera_sensor": null,
+        "camera_platform": null,
+        "lens": null,
+        "exposure_us": null,
+        "gain_mode": "LCG",
+        "gain_multiplier": 1.0,
+        "settings_frame_synchronized": false,
+        "reencoding_or_forwarding_history": null
+      },
+      "encoded_video": {
+        "width": 1344,
+        "height": 760,
+        "reported_fps": 180.0,
+        "reported_frame_count": 11891,
+        "nominal_duration_s": 66.06111111111112,
+        "decoder_fourcc": "h264"
+      },
+      "validation": {
+        "status": "PASS",
+        "method": "OpenCV sequential read to EOF; decoded count equals reported count; native dimensions verified on every frame",
+        "decoded_frame_count": 11891,
+        "sample_pixel_hashes": [
+          {
+            "frame_index": 0,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "7ad5dfe22e4246be51b29442f8ba7af4880a9673ca8496b9a189664dcf9a2998"
+          },
+          {
+            "frame_index": 5945,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "4e9a46646e4319831acdc2b7313961ba3200d8df78f087c0b565c93ade424583"
+          },
+          {
+            "frame_index": 11890,
+            "pixel_format": "BGR8",
+            "pixel_sha256": "45a01ff42a0bf24db4fae3176105fb1cc72e3c6d47c82c78b44694db065cb1fc"
+          }
+        ],
+        "relocation_verified": "Original inode/size/mtime retained; Projects filename resolves through relative symlink; pre-move SHA256 rechecked",
+        "shared_pipeline_smoke": {
+          "status": "PASS",
+          "entry": "rm27_tracking.replay.run",
+          "processed_frames": 8,
+          "processing": {
+            "width": 320,
+            "height": 240,
+            "grayscale": true
+          },
+          "post_relocation_file_sha256_verified": true
+        }
+      }
+    }
+  ],
+  "manifest_kind": "encoded_video_dataset_catalog",
+  "storage": {
+    "raw_files": "one physical copy per file under raw/",
+    "original_workspace_filenames": "relative symlinks retained",
+    "git_payload_policy": "raw/ is ignored; metadata may be versioned separately",
+    "input_use": "read-only; derived outputs belong outside this dataset"
+  },
+  "shared_access_validation": {
+    "status": "PASS",
+    "research_checkouts": 10,
+    "all_four_raw_files_readable": true,
+    "same_physical_files": true,
+    "original_projects_aliases": 4,
+    "raw_git_excluded": true,
+    "raw_payloads_tracked": false
+  }
+}

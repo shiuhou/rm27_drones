@@ -1,0 +1,30 @@
+<mujoco model="asm2-132p6g-v0.1.0">
+  <custom>
+    <numeric name="thrust_polynomial_N" data="0 0.5281 0.3744"/>
+    <numeric name="motor_time_constant_s" data="0.0267"/>
+  </custom>
+  <default>
+    <motor ctrllimited="true" ctrlrange="0 0.9025"/>
+  </default>
+  <worldbody>
+    <light pos="0 -0.6 1.5" dir="0 0.4 -1"/>
+    <geom name="ground" type="plane" size="1 1 0.01" rgba="0.65 0.68 0.72 1"/>
+    <body name="uav" pos="0 0 0.35">
+      <freejoint name="quad_free"/>
+      <inertial pos="0 0 0" mass="0.1326" diaginertia="0.0001 0.00013 0.0002"/>
+      <site name="px4_rotor_1" pos="0.0275 -0.041 0" size="0.001" rgba="0 0 0 0"/>
+      <site name="px4_rotor_2" pos="-0.026 0.041 0" size="0.001" rgba="0 0 0 0"/>
+      <site name="px4_rotor_3" pos="0.026 0.041 0" size="0.001" rgba="0 0 0 0"/>
+      <site name="px4_rotor_4" pos="-0.026 -0.041 0" size="0.001" rgba="0 0 0 0"/>
+    </body>
+  </worldbody>
+  <actuator>
+    <motor name="motor_1" site="px4_rotor_1" gear="0 0 1 0 0 -0.0054"/>
+    <motor name="motor_2" site="px4_rotor_2" gear="0 0 1 0 0 -0.0054"/>
+    <motor name="motor_3" site="px4_rotor_3" gear="0 0 1 0 0 0.0054"/>
+    <motor name="motor_4" site="px4_rotor_4" gear="0 0 1 0 0 0.0054"/>
+  </actuator>
+  <keyframe>
+    <key name="hover" ctrl="0.32057778199052 0.32982521800948 0.32057778199052 0.32982521800948"/>
+  </keyframe>
+</mujoco>

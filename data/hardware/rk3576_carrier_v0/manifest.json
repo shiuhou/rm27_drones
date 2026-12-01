@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "collection": "rk3576_carrier_v0",
+  "catalog_date": "2026-11-30",
+  "catalog_timezone": "America/New_York",
+  "payload_root": "raw",
+  "file_count": 3,
+  "total_bytes": 1144620,
+  "source": {
+    "kind": "USER_SUPPLIED_ATTACHMENTS",
+    "original_bytes_modified": false,
+    "original_attachments_preserved": true
+  },
+  "qualification": "REFERENCE_FILES_ONLY_NOT_INSTALLED_HARDWARE_VERIFICATION",
+  "review": {
+    "notes": "../../../docs/REAL_HARDWARE.md#rk3576-v0-carrier-intake-2026-11-30",
+    "discrepancy_resolution": "DEFERRED_BY_USER",
+    "capacitor_disposition": {
+      "status": "NO_ACTION_PER_HARDWARE_TEAM_RELAYED_BY_USER",
+      "reported_date": "2026-11-30",
+      "source_quote": "硬件說电容不用管",
+      "measurement_evidence_added": false
+    }
+  },
+  "files": [
+    {
+      "path": "SCH_V0_2026-11-19.pdf",
+      "size_bytes": 579316,
+      "sha256": "34b05bdf2384efbba77e5db1a4080ca087121a70714c7e27406a3e1942638af4",
+      "kind": "SCHEMATIC_PDF",
+      "source": {
+        "kind": "USER_SUPPLIED_ATTACHMENT",
+        "original_path": "/home/shiuhou/.codex/attachments/fecb604c-fc6c-424f-a99c-0fae8eb3f704/SCH_V0_2026-11-19.pdf"
+      }
+    },
+    {
+      "path": "20261129-225257.jpeg",
+      "size_bytes": 300311,
+      "sha256": "7472ec6b4c8db4b3751039fd0c2f21ffe3ef0dbd02ddfad101e86e22dd95a442",
+      "kind": "PCB_CAD_SCREENSHOT",
+      "source": {
+        "kind": "USER_SUPPLIED_ATTACHMENT",
+        "original_path": "/home/shiuhou/.codex/attachments/a981fad4-b4c4-4078-8414-7670c6492b06/20261129-225257.jpeg"
+      }
+    },
+    {
+      "path": "20261129-225247.jpeg",
+      "size_bytes": 264993,
+      "sha256": "3919cffa430e1da54f947707d98af8e0bdbef59488eda79a9f194cf1c04358b3",
+      "kind": "PCB_CAD_SCREENSHOT",
+      "source": {
+        "kind": "USER_SUPPLIED_ATTACHMENT",
+        "original_path": "/home/shiuhou/.codex/attachments/8443409b-176a-4323-b9e6-399a0c174cf8/20261129-225247.jpeg"
+      }
+    }
+  ]
+}

@@ -10,7 +10,7 @@
 /data/references/cad_raw/*.stp
 /data/references/cad_raw/*.step
 /data/references/cad_raw/*.SLDASM
-/.vscode/
+**/.vscode/
 /artifacts/
 # MuJoCo local window/GLFW diagnostic output.
 /MUJOCO_LOG.TXT
@@ -24,5 +24,17 @@
 /data/references/cad_raw/*.STP
 /data/references/cad_raw/retired/
 # Local engineering plans and run records; only .agents/docs/ is tracked.
-/.agents/plans/
-/.agents/runs/
+**/.agents/plans/
+**/.agents/runs/
+
+# Shared original camera MP4 payloads; catalog/manifest remain shareable.
+/data/vision/real_camera_exposure/raw/
+
+# Shared hardware reference PDF, ZIP, and CAD payloads; catalog/manifest remain shareable.
+/data/hardware/*/raw/
+
+# Local vendor SDK bundles, screen recordings, video captures, and reference clones.
+/RK3576/
+/data/references/BEE_NAV/
+/data/references/realcontroller/
+/rm27/perception/vision/video/*.mp4

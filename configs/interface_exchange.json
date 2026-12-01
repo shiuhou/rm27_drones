@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "status": "SYNTHETIC_INTERFACE_ONLY_NOT_FLIGHT",
+  "pdf_sha256": "d4526f85248623ada0a7c64e120184c8b6838dae215593ea034ee6e8825c437e",
+  "profile": "historical_contact_proxy_interface_v1",
+  "asset_note": "Ver2 / fixed 2027 field identity only; RL actor uses historical Contact proxy config; no flight equivalence claimed.",
+  "workers": {
+    "target": ".",
+    "vio": "components/rm27_vio",
+    "slam": "components/rm27_slam",
+    "sim": "components/rm_uav_mujoco",
+    "rl": "components/rm27_RL",
+    "px4": "components/rm27_drone_px4"
+  },
+  "required_versions": {
+    "sim": {
+      "mujoco": "3.17.0"
+    },
+    "rl": {
+      "mujoco": "3.12.0",
+      "torch": "2.14.1+cpu",
+      "stable-baselines3": "2.9.0"
+    },
+    "px4": {
+      "mujoco": "3.12.0",
+      "pymavlink": "2.4.49"
+    }
+  },
+  "inputs": {
+    "components/rm_mjcf/rm27_drone_mjcf/model_info.json": "d9241a54241c65fb10f800188d5255a97f6a0582befcfa513ea7aaf26861fa74",
+    "components/rm_mjcf/rm27_drone_mjcf/dynamic/model.xml": "3fcaed164254eee1c18258a29d63089ec8e349f5dd0ce4ab23cf9f34aea8cb78",
+    "components/rm_mjcf/rmuc2027_moving_base_mjcf/model.xml": "6d8608c21ecdc3839072e3cdb69e0c95460f2be90ed52f2903e7033d25a74896",
+    "components/rm27_RL/configs/contact_rl/minimal.json": "8c40bce53ab4774e049e975623f8f20132ea1c9a2c3761adcfafb3c5d6810e29",
+    "components/rm27_RL/configs/aggressive_contact.json": "d2e3798c060171feab96af1de11592f75723cc31592c31b096b3252e4d3917cb",
+    "components/rm27_RL/configs/drone.json": "2fcceb6a6186d546bbc7202f8ea2d1094a358f832a55ce87c589b8721fbaa0a0",
+    "components/rm27_RL/configs/dynamics_150g.json": "4d429c4ad00195e532b5f35d7d144cdf3314ebe23ae730e91f4e74a97f00f4dc",
+    "components/rm27_RL/configs/base_target.json": "0d57db897e2f432f9249c41f97c695555a5363c96f455087774532866e425578"
+  },
+  "clock": "mujoco_simulation",
+  "max_age_ns": 100000000,
+  "sources": [
+    "vio",
+    "slam",
+    "sim",
+    "target",
+    "rl",
+    "navigation",
+    "recovery"
+  ],
+  "controllers": [
+    "rl",
+    "navigation",
+    "recovery"
+  ],
+  "seed": 27,
+  "proxy_mapping": {
+    "omega": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "inertia": [
+      0.0002,
+      0.0002,
+      0.0003
+    ],
+    "arm_m": 0.03,
+    "yaw_coefficient_m": 0.018,
+    "rate_gain": 17.0
+  },
+  "source_lock": "configs/interface_sources.json"
+}
