@@ -10,16 +10,12 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from rm27_exchange.handover import HandoverRegistry, digest, encode
-from rm27_exchange.handover_consumers import project_native
+from rm27_exchange.handover_consumers import INTERPRETERS, project_native
 from rm27_exchange.offline_contracts import Blocked
 from rm27_exchange.validation import ROOT, loads_json, read_json
 
 
 FIXTURE = ROOT / 'tests/contracts/fixtures/handover_synthetic.json'
-INTERPRETERS = {
-    'rl': ROOT / 'components/rm27_RL/.venv/bin/python',
-    'non_rl': Path('/home/shiuhou/venvs/mujoco/bin/python'),
-}
 
 
 class NativeConsumerTests(unittest.TestCase):
@@ -29,6 +25,9 @@ class NativeConsumerTests(unittest.TestCase):
     def test_common_handover_worker_dispatches_to_actual_native_types(self):
         import sys
         for consumer in ('rl', 'non_rl'):
+            python = INTERPRETERS[consumer]
+            if not python.is_file():
+                self.skipTest(f'BLOCKED: existing {consumer} interpreter unavailable: {python}')
             process = subprocess.run(
                 [sys.executable, '-m', 'rm27_exchange.handover', '--fixture', str(FIXTURE),
                  '--consumer', consumer], cwd=ROOT,
@@ -135,11 +134,14 @@ class NativeConsumerTests(unittest.TestCase):
             project_native(self.fixture['snapshot'], registry, 'unregistered', 10.01)
 
     def test_constructor_only_child_cannot_report_conformance_pass(self):
+        python = INTERPRETERS['rl']
+        if not python.is_file():
+            self.skipTest(f'BLOCKED: existing rl interpreter unavailable: {python}')
         payload = {'values': {'position': [0., 0., 0.], 'velocity': [0., 0., 0.],
                               'rotation': np.eye(3).tolist(), 'omega_body': [0., 0., 0.]},
                    'stamp': 0.}
         result = subprocess.run(
-            [str(INTERPRETERS['rl']), '-m', 'rm27_exchange.handover_consumers',
+            [str(python), '-m', 'rm27_exchange.handover_consumers',
              '--construct-only', '--consumer', 'rl'], cwd=ROOT,
             env={**{key: value for key, value in os.environ.items()
                     if key not in ('PYTHONPATH', 'PYTHONHOME')}, 'PYTHONDONTWRITEBYTECODE': '1'},

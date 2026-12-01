@@ -66,10 +66,7 @@ def digest(value):
 def _record(wrapper, allowed):
     _keys(wrapper, ('schema', 'record'))
     _require(wrapper['schema'] in allowed, 'unsupported payload schema')
-    try:
-        validate_record(wrapper['schema'], wrapper['record'])
-    except ValueError as exc:
-        raise Blocked(f'invalid contract record: {exc}') from exc
+    validate_record(wrapper['schema'], wrapper['record'])
     return wrapper['record']
 
 
@@ -540,7 +537,7 @@ def main():
             operation = message['operation']
             now = message.get('now_s')
             if operation in {'read', 'inspect', 'native-read'}:
-                snapshot = decode_snapshot(encode(message['snapshot']))
+                snapshot = validate_snapshot(deepcopy(message['snapshot']))
                 if operation == 'native-read':
                     from .handover_consumers import project_native
                     result = project_native(snapshot, registry, args.consumer, now)

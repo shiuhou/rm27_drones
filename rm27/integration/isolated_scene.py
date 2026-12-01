@@ -9,6 +9,7 @@ import numpy as np
 import trimesh
 
 from .base_target import add, vector
+from .scene_xml import resolve_asset_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -33,13 +34,10 @@ def build(scene, output, config=ROOT/'configs/isolated_scene.json'):
     if source_hash != cfg['source_scene_sha256']:
         raise ValueError('Source scene changed; review the extraction region and source hash first')
     source_root = ET.parse(scene).getroot()
-    compiler = source_root.find('compiler')
-    asset_hashes = {}
-    for asset in source_root.findall('asset/*'):
-        if asset.get('file'):
-            directory = '' if compiler is None else compiler.get('meshdir' if asset.tag == 'mesh' else 'texturedir', compiler.get('assetdir', ''))
-            path = (scene.parent/directory/asset.get('file')).resolve()
-            asset_hashes[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+    asset_hashes = {
+        str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in resolve_asset_paths(source_root, scene.parent)
+    }
     m = mujoco.MjModel.from_xml_path(str(scene))
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
@@ -128,8 +126,10 @@ def build(scene, output, config=ROOT/'configs/isolated_scene.json'):
     state = mujoco.MjData(result)
     for _ in range(100):
         mujoco.mj_step(result, state)
-    assert result.nq == result.nu == 0
-    assert np.isfinite(state.geom_xpos).all()
+    if result.nq != 0 or result.nu != 0:
+        raise ValueError('Isolated base scene must be static without actuators')
+    if not np.isfinite(state.geom_xpos).all():
+        raise ValueError('Isolated scene contains nonfinite geometry positions')
     for name in retained:
         if m.geom(name).type != mujoco.mjtGeom.mjGEOM_MESH:
             np.testing.assert_allclose(state.geom_xpos[result.geom(name).id], d.geom_xpos[m.geom(name).id], atol=1e-8)

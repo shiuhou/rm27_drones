@@ -213,3 +213,19 @@ def test_passive_adapter_uses_declared_integer_clock_without_mutating_raw_times(
     assert result.capabilities['body_rate'].usable
     assert not result.capabilities['body_rate'].trusted
     assert estimate['channels']['body_rate']['acquisition_s']==raw
+
+
+def test_snapshot_runtime_sources_skips_file_copies_by_default(tmp_path):
+    from rm27_non_rl.asm2_integrated import _snapshot_runtime_sources
+
+    light = tmp_path / 'light'
+    light.mkdir()
+    hashes_light = _snapshot_runtime_sources(light)
+    assert hashes_light and all(len(digest) == 64 for digest in hashes_light.values())
+    assert not (light / 'runtime_sources').exists()
+
+    full = tmp_path / 'full'
+    full.mkdir()
+    hashes_full = _snapshot_runtime_sources(full, copy_sources=True)
+    assert hashes_full == hashes_light
+    assert (full / 'runtime_sources' / 'asm2_integrated.py').is_file()

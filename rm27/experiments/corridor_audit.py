@@ -13,6 +13,8 @@ import mujoco
 import numpy as np
 import trimesh
 
+from ..integration.scene_xml import resolve_asset_paths
+
 
 def mesh_surface_hits(model, data, geom, points, radius):
     """Exact distance to mesh triangles after a conservative per-triangle AABB filter.
@@ -86,17 +88,10 @@ def audit(scene, waypoints, output, spacing=.02, tracking_margin=.08):
     ET.SubElement(probe, 'geom', name='corridor_probe_geom', type='sphere',
                   size=str(radius+inflation), mass='1', contype='0', conaffinity='0')
     # Generated RM27 scenes have absolute paths. Resolve relative assets too.
-    compiler = root.find('compiler')
-    for asset in root.findall('asset/*'):
-        if asset.get('file'):
-            directory = '' if compiler is None else compiler.get(
-                'meshdir' if asset.tag == 'mesh' else 'texturedir', compiler.get('assetdir', ''))
-            asset.set('file', str((scene.parent/directory/asset.get('file')).resolve()))
-    if compiler is not None:
-        for key in ('meshdir', 'texturedir', 'assetdir'):
-            compiler.attrib.pop(key, None)
-    asset_hashes = {asset.get('file'): hashlib.sha256(Path(asset.get('file')).read_bytes()).hexdigest()
-                    for asset in root.findall('asset/*') if asset.get('file')}
+    asset_hashes = {
+        str(path): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in resolve_asset_paths(root, scene.parent)
+    }
     model = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding='unicode'))
     data = mujoco.MjData(model)
     probe_id = model.geom('corridor_probe_geom').id

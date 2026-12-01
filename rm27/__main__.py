@@ -6,14 +6,15 @@ import json
 from pathlib import Path
 import subprocess
 import xml.etree.ElementTree as ET
-import numpy as np
-import mujoco
-from .integration import dock, drone
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def build(config, output, dynamics=None):
+    import numpy as np
+    import mujoco
+    from .integration import dock, drone
+    from .integration.scene_xml import resolve_asset_paths
     cfg = json.loads(Path(config).read_text())
     drone_cfg = json.loads((ROOT / cfg["drone_config"]).read_text())
     if dynamics is not None:
@@ -50,9 +51,7 @@ def build(config, output, dynamics=None):
     if dynamics is not None:
         report['calibration'] = drone_cfg['calibration']
     root = ET.parse(field).getroot()
-    for asset in root.find("asset"):
-        if "file" in asset.attrib:
-            asset.set("file", str((field.parent / asset.get("file")).resolve()))
+    resolve_asset_paths(root, field.parent)
     m = mujoco.MjModel.from_xml_path(str(field))
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
@@ -79,6 +78,7 @@ def build(config, output, dynamics=None):
     option.set("integrator", "RK4")
     option.set("timestep", ".002")
     # Four physical vehicles, initially unarmed. No autopilot/mission is attached.
+    import numpy as np
     c, s = np.cos(base_yaw), np.sin(base_yaw)
     dock_rotation = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
     vehicles = []
@@ -153,8 +153,34 @@ def main():
     p.add_argument('--view', action='store_true')
     p.add_argument('--speedup', type=float)
     p.add_argument('--dynamics', type=Path)
+    p = sub.add_parser('doctor', help='Inspect workspace dependencies, submodules, configs, and contracts')
+    p.add_argument('--json', action='store_true', help='Emit full JSON report')
+    p = sub.add_parser('artifacts-gc', help='Audit and safely prune/compress local artifacts (dry-run by default)')
+    p.add_argument('--root', type=Path, default=ROOT / 'artifacts')
+    p.add_argument('--apply', action='store_true')
+    p.add_argument('--prune-runtime-sources', action='store_true')
+    p.add_argument('--compress-jsonl', action='store_true')
+    p.add_argument('--prune-failed-days', type=float)
+    p.add_argument('--min-jsonl-mb', type=float, default=1.0)
     args = parser.parse_args()
-    if args.command == 'build-cad-drone':
+    if args.command == 'doctor':
+        from .integration.doctor import inspect_workspace, _format_summary
+        report = inspect_workspace(ROOT)
+        print(json.dumps(report, indent=2) if args.json else _format_summary(report))
+        return 0 if report['ok'] else 1
+    elif args.command == 'artifacts-gc':
+        from .experiments.artifacts_gc import prune_artifacts
+        result = prune_artifacts(
+            args.root,
+            apply=args.apply,
+            prune_runtime_sources=args.prune_runtime_sources,
+            compress_jsonl=args.compress_jsonl,
+            prune_failed_days=args.prune_failed_days,
+            min_jsonl_bytes=int(args.min_jsonl_mb * 1024 * 1024),
+        )
+        print(json.dumps(result, indent=2))
+        return 0
+    elif args.command == 'build-cad-drone':
         from .integration.cad_drone import build as build_cad_drone
         build_cad_drone(args.output, args.scene)
     elif args.command == 'build-isolated':

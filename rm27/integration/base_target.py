@@ -8,6 +8,8 @@ import xml.etree.ElementTree as ET
 import mujoco
 import numpy as np
 
+from .scene_xml import resolve_asset_paths
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -61,14 +63,7 @@ def build(scene, output, config=ROOT/'configs/base_target.json'):
         raise ValueError('Field changed; review the target placement')
     root = ET.parse(scene).getroot()
     # Resolve file references against the input compiler's asset directories.
-    compiler = root.find('compiler')
-    for e in root.findall('asset/*'):
-        if e.get('file'):
-            directory = '' if compiler is None else compiler.get('meshdir' if e.tag == 'mesh' else 'texturedir', compiler.get('assetdir', ''))
-            e.set('file', str((scene.parent/directory/e.get('file')).resolve()))
-    if compiler is not None:
-        for key in ('meshdir', 'texturedir', 'assetdir'):
-            compiler.attrib.pop(key, None)
+    resolve_asset_paths(root, scene.parent)
     original = mujoco.MjModel.from_xml_path(str(scene))
     reference = mujoco.MjModel.from_xml_path(str(field))
     reference_data = mujoco.MjData(reference)

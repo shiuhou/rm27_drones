@@ -8,6 +8,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from hashlib import sha256
 import importlib.metadata
+import importlib.util
 import inspect
 import json
 import os
@@ -16,9 +17,31 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+_DEFAULT_NON_RL_VENV = Path('/home/shiuhou/venvs/mujoco/bin/python')
+
+
+def _default_non_rl_interpreter():
+    override = os.environ.get('RM27_NON_RL_PYTHON')
+    if override:
+        return Path(override)
+    if importlib.util.find_spec('rm27_non_rl') is not None:
+        return Path(sys.executable)
+    return _DEFAULT_NON_RL_VENV
+
+
+def interpreter_for(consumer):
+    """Resolve the Python interpreter for a native consumer, honoring env overrides."""
+    if consumer == 'rl':
+        override = os.environ.get('RM27_RL_PYTHON')
+        return Path(override) if override else ROOT / 'components/rm27_RL/.venv/bin/python'
+    if consumer == 'non_rl':
+        return _default_non_rl_interpreter()
+    raise ValueError(f'unknown native consumer: {consumer}')
+
+
 INTERPRETERS = {
-    'rl': ROOT / 'components/rm27_RL/.venv/bin/python',
-    'non_rl': Path('/home/shiuhou/venvs/mujoco/bin/python'),
+    'rl': interpreter_for('rl'),
+    'non_rl': interpreter_for('non_rl'),
 }
 
 
@@ -141,7 +164,7 @@ def project_native(snapshot, registry, consumer, now_s):
             valid=True, propagated=acquisition != stamp,
         ))
     payload = _json_values({'values': values, 'stamp': stamp, 'samples': samples})
-    python = INTERPRETERS[consumer]
+    python = interpreter_for(consumer)
     if not python.is_file():
         raise Blocked(f'{consumer} native interpreter unavailable: {python}')
     environment = {key: value for key, value in os.environ.items()
@@ -184,7 +207,8 @@ def main():
     for line in sys.stdin:
         try:
             if args.construct_only:
-                result = _construct_native(json.loads(line), args.consumer)
+                from .validation import loads_json
+                result = _construct_native(loads_json(line), args.consumer)
             else:
                 from .handover import HandoverRegistry
                 from .validation import loads_json

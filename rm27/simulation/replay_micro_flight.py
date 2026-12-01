@@ -107,7 +107,8 @@ def replay(run_dir, render=False):
 
         previous_count = None
         last_phase = None
-        with (run_dir / "frames.jsonl").open() as frames:
+        from ..experiments.artifacts_gc import open_jsonl
+        with open_jsonl(run_dir, "frames.jsonl") as frames:
             for line in frames:
                 row = json.loads(line)
                 count = row["frame_count"]

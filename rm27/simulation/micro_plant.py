@@ -1,13 +1,12 @@
 """One SITL-controlled vehicle in a shared four-vehicle physical scene."""
 
 from pathlib import Path
-import sys
 import mujoco
 import numpy as np
 
 ROOT = Path(__file__).resolve().parents[2]
 BRIDGE_ROOT = ROOT / "rm27/autopilot/bridge"
-from ..autopilot.bridge.frames import attitude_to_ap, specific_force, to_ap
+from ..autopilot.bridge.frames import extract_ap_state, extract_truth
 
 
 class MicroPlant:
@@ -82,21 +81,15 @@ class MicroPlant:
         return self.state()
 
     def state(self):
-        rotation = self.data.xmat[self.body].reshape(3, 3)
-        return {
-            "timestamp": float(self.data.time),
-            "imu": {
-                "gyro": to_ap(self.qvel[3:]).tolist(),
-                "accel_body": specific_force(
-                    rotation,
-                    self.data.qacc[self.va : self.va + 3],
-                    self.model.opt.gravity,
-                ).tolist(),
-            },
-            "position": to_ap(self.qpos[:3] - self.origin).tolist(),
-            "velocity": to_ap(self.qvel[:3]).tolist(),
-            "quaternion": attitude_to_ap(self.qpos[3:7]).tolist(),
-        }
+        return extract_ap_state(
+            self.model,
+            self.data,
+            self.body,
+            self.qpos,
+            self.qvel,
+            self.data.qacc[self.va : self.va + 3],
+            origin=self.origin,
+        )
 
     def contacts(self):
         result = []
@@ -119,11 +112,4 @@ class MicroPlant:
         return result
 
     def truth(self):
-        return {
-            "position_nwu": self.qpos[:3].tolist(),
-            "velocity_nwu": self.qvel[:3].tolist(),
-            "quaternion_flu_to_nwu": self.qpos[3:7].tolist(),
-            "body_rates_flu": self.qvel[3:].tolist(),
-            "command_thrust_n": self.data.ctrl[self.motors].tolist(),
-            "actual_thrust_n": self.data.actuator_force[self.motors].tolist(),
-        }
+        return extract_truth(self.data, self.qpos, self.qvel, motors=self.motors)

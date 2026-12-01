@@ -10,6 +10,7 @@ import numpy as np
 import trimesh
 
 from .base_target import vector
+from .scene_xml import resolve_asset_paths
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -115,14 +116,7 @@ def build(output, scene=ROOT/'artifacts/isolated-dock-base-20260916-v6/scene.xml
     ET.ElementTree(standalone).write(output/'drone.xml', encoding='unicode')
 
     root = ET.parse(scene).getroot()
-    compiler = root.find('compiler')
-    for asset in root.findall('asset/*'):
-        if asset.get('file'):
-            directory = '' if compiler is None else compiler.get('meshdir' if asset.tag == 'mesh' else 'texturedir', compiler.get('assetdir', ''))
-            asset.set('file', str((scene.parent/directory/asset.get('file')).resolve()))
-    if compiler is not None:
-        for key in ('meshdir', 'texturedir', 'assetdir'):
-            compiler.attrib.pop(key, None)
+    resolve_asset_paths(root, scene.parent)
     root.find('asset').extend(list(assets))
     position = data.site_xpos[slot].copy()
     aircraft.set('pos', vector(position))
@@ -133,13 +127,17 @@ def build(output, scene=ROOT/'artifacts/isolated-dock-base-20260916-v6/scene.xml
     model = mujoco.MjModel.from_xml_path(str(output/'scene.xml'))
     state = mujoco.MjData(model)
     mujoco.mj_forward(model, state)
-    assert model.nq == model.nu == 0
-    assert sum(model.body(i).name == 'cad_drone_1' for i in range(model.nbody)) == 1
+    if model.nq != 0 or model.nu != 0:
+        raise ValueError('Static CAD scene must not introduce degrees of freedom or actuators')
+    if sum(model.body(i).name == 'cad_drone_1' for i in range(model.nbody)) != 1:
+        raise ValueError('Expected exactly one cad_drone_1 body in generated scene')
     np.testing.assert_allclose(state.xpos[model.body('cad_drone_1').id], position)
     # Check actual exported triangle bounds in slot coordinates, not just CAD bounds.
     exported = np.vstack([part.vertices for part in parts])
-    assert np.all(np.abs(exported[:, :2]) <= .1425/2 + 1e-6)
-    assert abs(exported[:, 2].min()) < 1e-6
+    if not np.all(np.abs(exported[:, :2]) <= .1425/2 + 1e-6):
+        raise ValueError('Exported aircraft triangles exceed slot horizontal bounds')
+    if abs(exported[:, 2].min()) >= 1e-6:
+        raise ValueError('Exported aircraft bottom is not aligned to slot floor')
     for i in range(parent.ngeom):
         j = model.geom(parent.geom(i).name).id
         np.testing.assert_allclose(state.geom_xpos[j], data.geom_xpos[i], atol=1e-8)
