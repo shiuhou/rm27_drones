@@ -8,12 +8,15 @@ is kept in its separate component; neither line owns PX4 control.
 
 ## Current implementation
 
-- VIO repository: `components/rm27_vio/` on `main`; current estimator line is
-  OpenVINS.
-- SLAM repository: `components/rm27_slam/` on `main`; it is the independent
-  MaixCAM2 monocular research line.
-- Root integration interfaces: `rm27/perception/vision/`,
-  `rm27/perception/camera/` and `rm27/perception/guidance/`.
+- The active VIO path is `components/rm27_vio/`, targeting RK3576 only
+  since 2026-11-11. The sibling worktree `/home/shiuhou/Projects/rm27_vio-m3c/`
+  (`research/m3c-vio`) is retained for historical source and evidence.
+- `components/rm27_slam/` owns map/relocalization research; its MaixCAM2
+  monocular baseline is historical.
+- Current estimator baseline: single-camera + IMU OpenVINS; SchurVINS is
+  `USER_PAUSED` since 2026-11-24. Camera/IMU intake and native wrappers belong
+  to VIO; system consumers are in `onboard/` and `rm27_exchange/`. Root
+  `rm27/perception/` retains compatibility and historical interfaces.
 
 ## Configuration, checks and evidence
 
@@ -30,14 +33,18 @@ is kept in its separate component; neither line owns PX4 control.
 
 - Verified: software contracts, synthetic/replay paths and selected estimator
   interfaces have explicit tests and reports.
-- Unresolved: VIO-P/S0 remain partial until their original synchronization,
-  completeness, clock and observation-model gates are met. Replay or synthetic
-  pose does not prove camera/IMU calibration, online tracking, drift or flight.
+- Historical VIO-P/S0 outcomes retain their original input-quality gates.
+  Current PC Camera/IMU and RK3576 EuRoC recorded-input runs have separate
+  evidence in the component ROADMAP. Real sensor synchronization, matching
+  calibration and live VIO are not qualified; the native OpenVINS-to-common-body
+  adapter remains `INVALID`. Replay or synthetic pose does not prove flight.
 - Preserve timestamps, frames, calibration provenance, scale semantics and
   backend state. Never silently restore the archived SLAM fallback to VIO main.
 
 ## Start here
 
-Read `components/rm27_vio/AGENTS.md`, `HANDOFF.md` and the Camera/IMU data
-contract. For monocular SLAM work, enter `components/rm27_slam/` and read its
-own `AGENTS.md`, `README.md`, `docs/STATUS.md` and `HANDOFF.md`.
+Read [VIO AGENTS](../../components/rm27_vio/AGENTS.md), its current
+SPEC/DESIGN/ROADMAP and Camera/IMU contract. For map/relocalization work, start
+at [SLAM README](../../components/rm27_slam/README.md) and its current status.
+The components' older HANDOFF files preserve historical platform evidence;
+they do not select the active task or authorize a new experiment.

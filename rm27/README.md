@@ -1,15 +1,17 @@
-# RM27 integration package
+# RM27 integration and compatibility package
 
-This is the only current runtime package owned by the root project. Its target
-internal structure is documented in [`docs/MIGRATION_PLAN.md`](../docs/MIGRATION_PLAN.md).
-It builds
-the composed MuJoCo scene and provides the single-vehicle flight, route,
-contact, calibration, replay and log-analysis entry points.
+Shared simulation, scene composition, SITL adapters and viewers live in
+[`components/rm27_sim/rm27_sim/`](../components/rm27_sim/rm27_sim/).
+Start simulation work in that repo with `python -m rm27_sim --help`;
+its README documents external asset setup. `components/rm_uav_mujoco` is a
+compatibility symlink to that same repository, retained for source-locked callers.
 
-The package consumes reviewed files in `configs/`, external field and vehicle
-components under `rm27/simulation/` and `rm27/autopilot/`, and writes generated
-evidence to `artifacts/`. Raw CAD inputs remain under `references/cad_raw/`.
-It does not claim that a simulation result proves real-aircraft performance.
+Existing `python -m rm27` and migrated submodule imports delegate to one
+implementation; do not add simulation code to the wrappers. Non-RL algorithms
+belong to `components/rm27_non_rl/`, RL to `components/rm27_RL/`, cross-component
+exchange to `rm27_exchange/`, and board runtime to `onboard/`.
+Remaining root research and non-simulation integrations retain their own scope.
 
-Use `python -m rm27 --help` for the supported commands. Keep new integration
-behavior here and add a focused test under `tests/`.
+Root config symlinks preserve existing paths while the simulator owns the
+corresponding files. Raw measurements and historical artifacts retain their
+locations. No migration changes the meaning of existing flight evidence.

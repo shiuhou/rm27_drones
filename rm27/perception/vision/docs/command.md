@@ -1,5 +1,10 @@
 # RM27 M3C + OS04A10 command log
 
+> **歷史資料（2026-11-23）**：本文件保留原 M3C／MaixCAM2／OS04A10 實驗的程序、結果與未決項。
+> 其中平台命令及「目前／下一步」屬當時語境，不作現行 RK3576 開發、部署或等待依賴。
+> 原始結果與重現路徑保留；分類見[歷史索引](../../../../docs/LEGACY_COMPONENTS.md)，
+> 現行視覺見 [RK3576 Tracking](../../../../components/rm27_tracking_rk3576/README.md)。
+
 Run commands from `/home/shiuhou/Projects/rm27_drones`. Replace angle-bracket
 values only with measured or recorded values. Do not overwrite source videos or
 existing artifact directories.
@@ -44,12 +49,12 @@ time, stride, queue, lease, and processing diagnostics. Keep `pts_raw`
 unchanged; it is not an exposure timestamp.
 
 ```bash
-python3 -B rm27/perception/vision/maixcam2_dart_vision/tools/os04a10_highfps/run_device.py \
+python3 -B rm27/perception/vision/rm27_tracking_m3c/tools/os04a10_highfps/run_device.py \
   --driver-build <verified-build-directory> \
   --official-mode full180 --nv21 --itp-depth 4 --queue-depth 4 \
   --system-media-lib --remote-root /root/os04a10-tests \
   --seconds 60 \
-  --business-config rm27/perception/vision/maixcam2_dart_vision/config/green_detector_full180.conf
+  --business-config rm27/perception/vision/rm27_tracking_m3c/config/green_detector_full180.conf
 ```
 
 ## Prepare a Charuco target definition

@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 ARDUPILOT_DIR="${ROOT_DIR}/rm27/autopilot/vendor/ardupilot"
 PYTHON="${PYTHON:-${HOME}/venvs/ardupilot/bin/python}"
-LOG_DIR="${ROOT_DIR}/flight_logs/data/m600_sitl"
+LOG_DIR="${ROOT_DIR}/data/flight_logs/data/m600_sitl"
 PID_FILE="${ROOT_DIR}/artifacts/.sitl_reset.pid"
 
 PORT=5760

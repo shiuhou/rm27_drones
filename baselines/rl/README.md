@@ -2,17 +2,24 @@
 
 ## Purpose
 
-This line develops learned maneuver and recovery policies. It owns teacher
-trajectories, behavior cloning, history/corrective policies and distillation.
-It does not own PX4 firmware, VIO, camera calibration or real-flight claims.
+This line develops learned flight and contact policies through the current
+Two-Stage PPO research route. Teacher, imitation and distillation studies are
+historical experiments, not mandatory architecture. PX4 firmware, VIO, camera
+calibration and real-flight qualification remain separate responsibilities.
 
 ## Current implementation
 
-- Primary repository: `components/rm27_RL/` (`refactor/repository-separation`).
-- Root integration and experiment adapters: `rm27/experiments/` and
-  `rm27/integration/` where a policy is exercised by the RM27 plant.
-- Main research material: `components/rm27_RL/packages/`, `configs/` and the
-  component's `.agents/docs/SPEC.md` and `.agents/docs/DESIGN.md`.
+- Local repository: [`components/rm27_RL/`](../../components/rm27_RL/README.md);
+  use its current SPEC/DESIGN and activity plan to select a task, not a historical
+  branch name. The separately documented 4090 `phase4-meaningful` baseline is a
+  different consumer identity; local results do not qualify that baseline.
+- Cross-component adapters: `rm27_exchange/`; retained root policy experiments
+  are under `rm27/experiments/`. `rm27/integration/` delegates scene composition
+  to the shared simulator.
+- Local implementation: `components/rm27_RL/src/rm27_contact_rl/` and `configs/`;
+  the component's `.agents/docs/SPEC.md` and `.agents/docs/DESIGN.md` identify
+  current tasks. Shared Physics comes from Sim in this working checkout;
+  historical published revisions may instead retain `packages/physics/`.
 
 ## Configuration, checks and evidence
 
