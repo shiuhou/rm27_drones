@@ -1,16 +1,19 @@
 # RM27 全倉庫研發進度與研究背景
 
-> 本檔為主倉庫指定之跨倉庫總覽（可單獨分享給 ChatGPT），保留現行基線、最新結論（截至 2026-12-01）、已知限制與缺口；全部逐日實驗批次、原始 SHA-256 清單與詳細收據已逐字封存於 [docs/archive/report_history_2026_11.md](docs/archive/report_history_2026_11.md)。
+> 本檔為主倉庫指定之跨倉庫總覽（可單獨分享給 ChatGPT），保留現行基線、最新結論（截至 2026-12-02）、已知限制與缺口；全部逐日實驗批次、原始 SHA-256 清單與詳細收據已逐字封存於 [docs/archive/report_history_2026_11.md](docs/archive/report_history_2026_11.md)。
 
 ## 最新進展摘要（2026-11-26 ～ 2026-12-01）
 
+- **2026-12-02 接續：SSH ACCESS BLOCKED；使用者確認 rk1=linaro@10.4.178.206，飛控接 UART6（非 USB）。** 本工作站預設經 Meta，SSH exit 255／對端關閉；`ssh -B wlp5s0` 8 s 逾時，SO_BINDTODEVICE=wlp5s0 的 TCP 8.008 s 逾時。沒有經身份驗證的板端登入，不能判定飛控通訊成功。歷史 `serial-getty@ttyS6` 配置會與 UART6 飛控爭用，當前服務狀態尚未讀取；恢復 SSH 後先唯讀查 `systemctl is-active serial-getty@ttyS6`、串口占用及實際 baud／接線，再決定必要的串口角色切換，不直接啟動 reader。沒有發送飛控指令、修改參數、注入定位、改 DT、重刷或重啟。證據 `artifacts/rk1-access-20261202T065328Z/summary.json` 為本輪工具結果轉錄，非封包擷取。H1 仍 PARTIAL／接入 BLOCKED；後續 Camera＋raw IMU／PC OpenVINS 目標不變。
+
+- **rk1 當前接入核對（2026-12-01，本次實測）：** `ssh rk1` 仍解析 linaro@10.4.178.206 並保留嚴格主機金鑰驗證，但預設經 Meta 路由，在遠端 SSH banner 前關閉（exit 255），未完成登入。實體 Wi-Fi 綁定 SSH 約 8 s／SO_BINDTODEVICE TCP 6 s 均逾時，不能確認目前 IP／在線狀態，也未定位板子離線、租約變更或跨子網隔離。證據 `artifacts/rk1-access-20261201T141250Z/summary.json`（BLOCKED／passed=false）。歷史成功保留；H1 PARTIAL／當前接入 BLOCKED，取得供電／可信 IP 後先唯讀核對系統與已安裝 release／doctor，再單獨盤點相機。第一交付仍為 Camera＋raw IMU 記錄及 PC OpenVINS，沒有 PX4 注入或飛行授權。
 - **RK3576／V0 自製載板實測點亮、UART6 與 AIC8800 Wi-Fi／SSH 重啟驗收（2026-11-30 ～ 12-01）：**
   - **V0 自製載板 + YR7635 核心板（`rk1`）實測 PASS：** 透過 UART6（`115200 8N1`）登入 Debian 12 / Linux 6.1.141；`BL-M8800DS2` SDIO 枚舉（`C8A1:0082`／`0182`，驅動辨識 `AIC8800D80`，4-bit 50 MHz、`GPIO0_C5` 使能）、`aic8800_bsp`/`aic8800_fdrv` 自動載入、`wlan0` Wi-Fi 聯網及工作站 `ssh rk1`（當次 `10.4.178.206`）實測通過，且單次載板正常重啟後無需人工介入即恢復 Wi-Fi 與 SSH（boot ID 確認變更）。
   - **工具化與硬體邊界：** Type-C 決定交由硬體組改版重畫，現階段軟體調試以 SSH／UART6 為主；離線可重現 boot DTB 修補工具已收斂至 [deploy/rk3576/carrier_v0/](deploy/rk3576/carrier_v0/README.md)（重建映像與實板成功映像逐 byte 相同），AIC SDK 清單存於 [data/hardware/aic8800_sdio/](data/hardware/aic8800_sdio/README.md)，完整調試紀錄見 [docs/notes/rk3576_carrier_wifi.md](docs/notes/rk3576_carrier_wifi.md)。長時網路穩定度、吞吐量與相機／IMU／VIO 仍待測。
 - **自主任務 `main` 發布與本機閉環／效能邊界（2026-11-30）：**
   - 經授權已完成三倉非強制快進發布至遠端 `main`（root `a1c5ff5`、Sim `1a1efa1`、PX4 `2786973`；發布檢查 root 332 PASS、Sim 219 PASS、PX4 43 PASS）。
   - 本機閉環（142 g ASM2、PX4 v1.17 SITL、無 GNSS／羅盤）：無羅盤首飛 `autonomy-first-flight-03` **PASS**（65.223 s，穩定窗最大 XY 5.083 cm）、簡化標記非接觸視覺任務 `autonomy-visual-02` **PASS**（74.888 s）、保存參考 `autonomy-reference-03`/`04` **PASS**（4 cm／1 s 運動 + 2 s 保持最大三維誤差 7.940 mm／8.703 mm，167/167 被動決策視圖與 G0 准入通過）；但 `mtf_no_mag` 近地預檢 **FAIL**（停地 ray ~1.986 cm 低於 8 cm 下限），原場地 `autonomy-visual-native-01` 因碰撞耗時（約 0.159× 即時）於解鎖前 `stale_position` **FAIL**。
-  - 原場地碰撞加速候選：Python 凸面過濾（6.956 ms vs 5.010 ms）、原生 C callback（4.886 ms）與官方六行 BVH 修正（5.867→1.312 ms，P95 1.360 ms）均仍超出 `<1 ms` 預算，**即時性皆 FAIL、未採用**；被動規劃輸入與場景幾何接線 PASS，但缺同趟兼具 PX4 狀態與原生目標場景之錄製，真正 terminal search 仍 **BLOCKED**（詳見 [handoff_to_chatgpt.md](handoff_to_chatgpt.md)）。
+  - 原場地碰撞加速候選：Python 凸面過濾（6.956 ms vs 5.010 ms）、原生 C callback（4.886 ms）與官方六行 BVH 修正（5.867→1.312 ms，P95 1.360 ms）均仍超出 `<1 ms` 預算，**即時性皆 FAIL、未採用**；被動規劃輸入與場景幾何接線 PASS，但缺同趟兼具 PX4 狀態與原生目標場景之錄製，真正 terminal search 仍 **BLOCKED**（歷史細節見 [Onboard ROADMAP](onboard/.agents/docs/ROADMAP.md)）。
 - **RM27 Non-RL Candidate F 與單一 C5 Query 計時界線（2026-11-19 ～ 12-01）：**
   - 新增 `candidate_f.py`、`terminal_selection.py`、`arrival_selection.py`、`continuation.py`、`minco_terminal.py` 等離線與診斷模組；固定目標前綴 `fixed_target_range_noise` 通過既有 10 個 local gates，但正式 family **FAIL**、authority unavailable，且單一 C5 query 五批共 20 次相同 exposed query 全數超出 30 ms deadline **FAIL**（完整 pre-scene 工作 26.692–27.944 ms，scene 階段遭截斷；詳見 [components/rm27_non_rl/handoff_to_chatgpt.md](components/rm27_non_rl/handoff_to_chatgpt.md)）。
 - **視覺組 `main` 交付與三倉 Review 修正（2026-11-26 ～ 11-27）：**
@@ -70,7 +73,7 @@
 
 ## 5. 優先研究問題與目前缺口
 
-1. **V0 載板外設接入與 RK3576→PX4 通訊閉環：** 在 V0 載板（`rk1`）Wi-Fi／SSH 已打通基礎上（若將 UART6 改供 PX4 通訊須先停用 `ttyS6` getty），推進 RK3576→PX4 FF1 實連測試及 OS04A10／ICM-45686 實板驗證。
+1. **rk1 系統接入與 Camera＋raw IMU 基線：** 先確認當前供電／可信 IP 與 SSH；沿既有 H1→H6 順序完成系統、相機、raw IMU、時間、標定及 PC OpenVINS。Type-C 留硬體改版；PX4 地面融合及受控飛行另行安排，不提前進入 FF1。
 2. **原場地碰撞即時性與跨場景錄製缺口：** 解決 3,522 碰撞幾何在原生完整場地超出 1 ms 步長預算的問題，並取得同趟兼具 PX4 狀態與原生目標場景的閉環資料以解鎖 terminal search。
 3. **ASM2 Non-RL 撞後恢復與 30 ms Query 收斂：** 壓低單一 C5 query pre-scene／scene 計算耗時至 30 ms 內，解決離板速度上限與無特權撞後 1 秒穩定恢復矛盾。
 4. **RK3576 真實感知管線（H0～H10）：** 完成可追溯 Camera + raw IMU 同步採集、外參／時偏標定、PC→板端 OpenVINS 驗證，並改善實拍綠燈檢測召回率與原生鏡片重獲能力。

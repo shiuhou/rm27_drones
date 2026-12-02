@@ -18,11 +18,19 @@ Sim219PASS／1SKIP；PX443PASS＋wheel／隔離安裝smokePASS。額外舊契約
 長程goal已由使用者清除，本次只是獨立發布，不恢復實驗；batch仍是原本機未資格化候選。
 
 
-版本：1.1｜更新：2026-11-30（Asia/Shanghai）｜實板已到未通電，V0 圖紙核對完成、實裝與供電疑點待解；P0／P1 原驗收保留。
+版本：1.1｜更新：2026-12-01（America/New_York）｜V0 已啟動且有 UART6／Wi-Fi 歷史驗收；當前 SSH 接入受阻、正式感測器未資格化；P0／P1 原驗收保留。
 
 本文件只管理 **ONB** 機載工程里程碑。RL 計劃等待新 CAD／暫停正式 Contact Training，不阻塞本文件的 ONB-P0／ONB-P1。完整需求見 [SPEC.md](SPEC.md)，設計見 [DESIGN.md](DESIGN.md)。
 
 ## 1. 當前基線
+
+2026-12-02：使用者確認 rk1 IP 未變、飛控接 UART6；本工作站 SSH／實體網卡直連仍失敗。
+H1 接入 BLOCKED，飛控通信 NOT_RUN；恢復後須先核對歷史 ttyS6 getty 占用。
+
+2026-12-01 接續檢查：rk1 預設連線經主機 Meta 路由，在 SSH banner 前關閉；
+實體 Wi-Fi 綁定對照逾時，未完成登入或驗證當前 IP。H1 接入 BLOCKED；
+尚待供電／可信 IP 與網路路徑確認。證據 `artifacts/rk1-access-20261201T141250Z/summary.json`；
+沒有變更板端。歷史成功不等同目前在線。
 
 2026-12-01 載板接入更新：V0 自製載板上 UART6、AIC8800D80 SDIO Wi-Fi／SSH
 及一次正常重啟後自動連線實測 PASS。使用者將 Type-C 問題交硬體組改版，現階段
@@ -30,6 +38,11 @@ Sim219PASS／1SKIP；PX443PASS＋wheel／隔離安裝smokePASS。額外舊契約
 重做入口見 [適配記錄](../../../docs/notes/rk3576_carrier_wifi.md) 和
 [操作手冊](../../../deploy/rk3576/carrier_v0/README.md)。離線 builder 已重建出與
 成功映像逐 byte 相同的 boot，僅接受該原始 BSP hash；不把這批結果套用到其他硬體。
+
+2026-12-02 H1 更新：rk1 以 8 V／2 A 供電後經 UART6 取得 login，工作站以
+`ssh -B wlp5s0 rk1` 恢復 SSH。Debian 12／kernel 6.1.141、network／SDIO／SSH
+和 `rm27-onboard doctor` 已唯讀核對；camera／tracking／MAVLink 仍
+`NOT_CONFIGURED`。下一步只進 H2 相機身份／driver／模式盤點。
 
 板端已確認為 YR-rk3576、Debian 12／ARM64、kernel 6.1.141。ONB-P0 版本與配置診斷通過。ONB-P1 通過 UVC、綠燈像素追蹤、SITL 跨機監看與錄製回放。
 
@@ -169,7 +182,7 @@ PX4–host 明示時鐘映射續作 **PASS（本機未解鎖診斷）**：`onboa
 | **ONB-FF1**（獨立候選） | 1 m 起飛／初始航向前進 3 m／LAND 任務腳本審閱版 | SPEC §6–7；本機 ASM2 光流／測距 SITL 完成；未接入 P0/P1，實機資格分開 | PARTIAL |
 | **ONB-VR**（並行） | 固定 OpenVINS 的 ARM64 配對資料集回放 | P0 基礎及已有 runner／dataset；不依賴正式載板，不代替實機 VIO | PARTIAL |
 | **ONB-ARCH-02** | Typed State／Observation、producer adapters、被動Navigation／Policy／Arbitration、健康及確定性事件回放 | ARCH-02-A～J軟體Gates通過；實際VIO轉換、SITL接線、硬體及飛行資格分開驗證 | ACCEPTED |
-| **ONB-P2** | 正式載板 Camera／獨立 IMU adapter、資料品質、記錄與時空校準 | 實板已到未通電；V0 圖紙已審，實裝／匹配核心規格／供電及感測資料仍待核對 | WAITING_HARDWARE（上電前核對，非未收件） |
+| **ONB-P2** | 正式載板 Camera／獨立 IMU adapter、資料品質、記錄與時空校準 | V0 已啟動且有 UART6／Wi-Fi 歷史驗收；當前 SSH 受阻，正式相機／IMU／時間／標定仍待驗 | PARTIAL（感測器資格未完成） |
 | **ONB-P3** | 真實單相機＋IMU 的 OpenVINS 離線及 live 基線 | P2 可信資料／校準＋固定 estimator；證明初始化、連續性、失鎖及性能 | PLANNED |
 | **ONB-P4** | State／Observation、Navigation／Handover、Policy adapter、控制仲裁與恢復監督的 replay／SITL 整合 | P1 契約與適用的算法／模型；可先用一致仿真來源，不要求先有 P3 | PLANNED |
 | **ONB-P5** | 前視＋下視非重疊 Multi-Camera VIO；按需評估地圖／重定位 | 穩定單目與兩路真實資料；各相機模型／時序、單路退化及基線比較 | PLANNED |

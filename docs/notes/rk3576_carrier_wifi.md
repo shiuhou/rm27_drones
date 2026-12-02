@@ -8,9 +8,20 @@
 
 ## 最新狀態
 
+**2026-12-02 接續：SSH ACCESS BLOCKED；使用者確認 rk1=linaro@10.4.178.206，飛控接 UART6（非 USB）。** 本工作站預設經 Meta，SSH exit 255／對端關閉；`ssh -B wlp5s0` 8 s 逾時，SO_BINDTODEVICE=wlp5s0 的 TCP 8.008 s 逾時。沒有經身份驗證的板端登入，不能判定飛控通訊成功。歷史 `serial-getty@ttyS6` 配置會與 UART6 飛控爭用，當前服務狀態尚未讀取；恢復 SSH 後先唯讀查 `systemctl is-active serial-getty@ttyS6`、串口占用及實際 baud／接線，再決定必要的串口角色切換，不直接啟動 reader。沒有發送飛控指令、修改參數、注入定位、改 DT、重刷或重啟。證據 `artifacts/rk1-access-20261202T065328Z/summary.json` 為本輪工具結果轉錄，非封包擷取。H1 仍 PARTIAL／接入 BLOCKED；後續 Camera＋raw IMU／PC OpenVINS 目標不變。
+
+**2026-12-01 接續實測：目前 SSH 未恢復。** 預設 `ip route get 10.4.178.206`
+走 `Meta`／198.18.0.2；SSH 雖顯示 TCP established，但在遠端 banner 前關閉，
+尚未進入 host-key 驗證，不能把這次 TCP 成功歸因於 rk1。工作站實體 Wi-Fi
+為 10.4.135.84/22；指定 `oif wlp5s0` 的路由經 10.4.135.254。
+綁來源介面的 SSH（8 s）與 SO_BINDTODEVICE=wlp5s0 的 TCP（6 s）均逾時。
+尚不能區分板子供電／IP 變更／跨子網隔離；不將 Meta 判成唯一根因。
+需先取得當前供電與可信 IP，再以原主機金鑰驗證接入；不掃描網段、不改 DT 或重刷。
+證據 `artifacts/rk1-access-20261201T141250Z/summary.json`；下面成功紀錄是歷史基線，非本輪登入結果。
+
 核心板已由使用者換回 **V0 自製載板**。UART6／115200 8N1 正常登入 Debian 12 / Linux 6.1.141；BL-M8800DS2 的 SDIO 枚舉、驅動自動載入、Wi-Fi 聯網及 SSH 已實測 PASS。一次載板正常重啟後，無需人工登入即恢復 Wi-Fi 與 SSH，boot ID 已確認改變。當次 DHCP IP **10.4.178.206/22**，SSID HKUSTGZ；IP 可能隨租約／網路改變。
 
-最終 boot SHA256：`0df83ba8f81f0e39689f8c3c00b2058328784d87035519bea3eee1e7c9905395`，載板已整分區核對。先前同一映像在原開發板連續兩次正常啟動，ADB 可用；原廠 PCIe Wi-Fi 已停用，不能沿用舊 IP。載板 USB-C／ADB 本輪未見裝置，不列為修復成功；Wi-Fi／SSH 通路已可使用。
+最終 boot SHA256：`0df83ba8f81f0e39689f8c3c00b2058328784d87035519bea3eee1e7c9905395`，載板已整分區核對。先前同一映像在原開發板連續兩次正常啟動，ADB 可用；原廠 PCIe Wi-Fi 已停用，不能沿用舊 IP。載板 USB-C／ADB 本輪未見裝置，不列為修復成功；Wi-Fi／SSH 通路在該歷史批次可使用，目前狀態以上方接續實測為準。
 
 SDIO `2a320000.mmc` 完成 probe、建立 `mmc2`，pwrseq 綁定成功。debugfs 確認 GPIO2_A6/A7/B0/B1/B2/B3 均為 SDMMC1_M1，GPIO0_C5 由 sdio-pwrseq 管理，無先前 pin conflict。載板 `/sys/kernel/debug/mmc2/ios` 讀回 50 MHz、4 bit、3.30 V signal voltage（為控制器狀態，不代替實體電壓量測）；SDK 日誌所寫 feature 150 MHz 不能當實際 bus clock。
 
@@ -31,6 +42,12 @@ SSH config 是本機設定，其他電腦使用前需自行配置並核對主機
 命名後 `ssh -G rk1` 已核對解析為上述帳號／IP／金鑰設定；本輪實連 TCP 22 成功，
 但對端在 SSH banner／金鑰交換前關閉連線，未完成此次登入。這不覆寫前述已成功
 登入／重啟驗收的歷史證據；當前連線狀態需下次接入再核對，ST-Link 目前亦已拔除。
+
+2026-12-02 使用者以 8 V／2 A 供電重試，接回 UART6 後取得 Debian login；從工作站
+Wi-Fi 介面以 `ssh -B wlp5s0 rk1` 成功登入。唯讀 H1 核對確認 Debian 12 arm64、
+kernel 6.1.141、wlan0／AIC SDIO 仍在、SSH／NetworkManager／UART6 getty active，
+以及 `/opt/rm27/current/bin/rm27-onboard doctor` PASS。板端 doctor 仍報 camera、
+tracking、MAVLink transport `NOT_CONFIGURED`，下一步按感測管線進 H2 相機盤點。
 
 ## 驅動與韌體
 
