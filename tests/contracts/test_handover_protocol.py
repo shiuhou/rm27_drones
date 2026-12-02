@@ -77,6 +77,20 @@ class HandoverProtocolTests(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, 'parent identity'):
             protocol.validate_command(self.active_reference(protocol), now_s=10.022)
 
+    def test_pending_reference_owns_its_copy_of_the_callers_request(self):
+        request = deepcopy(self.request)
+        protocol = self.protocol()
+        protocol.request(request, now_s=10.01)
+        request['reference']['record']['knots'][0]['position_ref_W_m'][0] += 1.
+        self.assertEqual(protocol.pending['request'], self.request)
+        protocol.decide(self.request['request_id'], 'ACCEPT', now_s=10.012)
+        protocol.acknowledge(self.request['request_id'], self.request['snapshot'],
+                             self.request['reference']['record']['reference_id'],
+                             self.successor(), now_s=10.015)
+        protocol.tick(now_s=10.02)
+        self.assertEqual(protocol.validate_command(self.active_reference(protocol),
+                                                   now_s=10.021)['status'], 'PASS')
+
     def test_abort_and_timeout_keep_predecessor_and_do_not_create_boundary(self):
         for decision in ('ABORT', 'TIMEOUT'):
             with self.subTest(decision=decision):

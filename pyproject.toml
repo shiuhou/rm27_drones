@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rm27-integration"
+version = "0.1.0"
+description = "RM27 root integration, offline contracts, scene composition, and SITL gate tools"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "mujoco==3.12.0",
+  "numpy>=2.0",
+  "cadquery-ocp==8.0.1.0.0",
+  "trimesh>=4.0",
+  "Pillow>=10",
+  "pymavlink==2.4.49",
+  "matplotlib>=3.9",
+  "jsonschema>=4.10",
+  "scipy>=1.11",
+  "pyulog==1.2.4",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+  "ruff>=0.6",
+]
+
+[tool.setuptools]
+packages = ["rm27", "rm27_exchange"]
+include-package-data = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+  "local_assets: requires local ignored CAD, logs, or uninitialized component assets",
+  "sitl: requires compiled ArduPilot SITL binaries",
+]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 110
+extend-exclude = [
+  "artifacts",
+  "components/rm27_RL",
+  "components/rm27_drone_px4",
+  "components/rm27_sim",
+  "components/rm27_slam",
+  "components/rm27_tracking",
+  "components/rm27_vio",
+  "components/rm_mjcf",
+  "rm27/autopilot/baselines",
+  "rm27/autopilot/vendor",
+  "rm27/experiments/legacy_sitl",
+  "rm27/perception/vision/maixcam2_dart_vision",
+  "rm27/simulation/field",
+  "rm27/simulation/legacy",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]

@@ -1,0 +1,553 @@
+{
+  "scope": "LOCAL_SENSOR_ESTIMATED_NORMAL_COAST_SELECTION_DEVELOPMENT; original legacy scorer, not canonical/G0contact/heldout qualification",
+  "aircraft": "data/shared_aircraft/aircraft.json",
+  "target_mapping": "configs/base_target.json",
+  "field_subset": "/home/shiuhou/Projects/rm27_drones/components/rm27_sim/artifacts/asm2_handover/long_approach_01/field_subset.json",
+  "subset_region_index": 0,
+  "control_dt_s": 0.005,
+  "episode_limit_s": 12,
+  "episode_wall_limit_s": 300,
+  "handover_standoff_m": 0.22,
+  "handover_slope_offset_m": -0.17,
+  "handover_slope_speed_m_s": 0.22,
+  "handover_speed_m_s": 0.18,
+  "contact_reference_speed_m_s": 0.065,
+  "contact_reference_depth_m": 0.0005,
+  "contact_alignment_s": 0.06,
+  "contact_max_normal_speed_m_s": 0.4,
+  "contact_max_tangent_speed_m_s": 0.25,
+  "contact_attitude_error_deg": 18.0,
+  "contact_surface_normal_error_deg": 20.0,
+  "contact_plane_error_m": 0.005,
+  "contact_max_penetration_m": 0.005,
+  "maximum_speed_m_s": 0.95,
+  "maximum_tilt_deg": 46.0,
+  "maximum_rate_rad_s": 6.0,
+  "controller_rate_limit_rad_s": 3.2,
+  "controller_jerk_feedforward_limit_rad_s": 1.2,
+  "flight_box_relative_m": [
+    [
+      -0.57,
+      -0.4,
+      -0.26
+    ],
+    [
+      0.25,
+      0.4,
+      0.32
+    ]
+  ],
+  "front_plate_backing_source_sha256": "61b9e2cd1b49412ef0df590f7d2771da77092bc71ca60c164ee44f6937700901",
+  "front_plate_backing_indices": [
+    36286,
+    36287,
+    36288,
+    36289,
+    36290,
+    36291,
+    36292,
+    36293
+  ],
+  "separation_m": 0.08,
+  "recovery_tilt_deg": 10.0,
+  "recovery_rate_rad_s": 0.5235987756,
+  "recovery_speed_m_s": 0.3,
+  "recovery_altitude_loss_m": 0.3,
+  "recovery_deadline_s": 2.0,
+  "recovery_hold_s": 1.0,
+  "plan_durations_s": [
+    1.1,
+    1.3,
+    1.5,
+    1.7
+  ],
+  "plan_period_s": 0.2,
+  "plan_wall_deadline_s": 0.03,
+  "plan_apply_lead_s": 0.06,
+  "plan_blend_s": [
+    0.5,
+    0.65
+  ],
+  "contact_planning": {
+    "rear_pad_bias_deg": 2.0,
+    "slope_offset_m": -0.026,
+    "slope_speed_m_s": 0.08,
+    "contact_lead_clearance_m": 0.005,
+    "surface_alignment": {
+      "normal_accel_m_s2": 0.5,
+      "full_surface_lead_s": 0.02,
+      "maximum_gap_span_m": 5e-05,
+      "center_slope_offset_m": -0.008
+    }
+  },
+  "terminal_commit_s": 0.28,
+  "max_observation_age_s": 0.09,
+  "synthetic": {
+    "period_s": 0.02,
+    "latency_s": 0.025,
+    "position_noise_m": 0.0007,
+    "position_bias_m": [
+      0.001,
+      -0.001,
+      0.001
+    ],
+    "velocity_noise_m_s": 0.004,
+    "velocity_bias_m_s": [
+      0.002,
+      -0.001,
+      0.0
+    ],
+    "attitude_noise_deg": 0.12,
+    "attitude_bias_deg": [
+      0.15,
+      -0.15,
+      0.1
+    ],
+    "rate_noise_rad_s": 0.01,
+    "target_position_noise_m": 0.0006,
+    "target_position_bias_m": [
+      0.0,
+      0.002,
+      0.001
+    ],
+    "target_normal_noise_deg": 0.1,
+    "target_normal_bias_deg": [
+      0.0,
+      0.15,
+      0.0
+    ]
+  },
+  "cases": [
+    {
+      "id": "coast_nominal",
+      "seed": 231401,
+      "position_offset_m": [
+        -2.209327910082992,
+        -0.2,
+        6.255513482322783e-06
+      ]
+    },
+    {
+      "id": "coast_left",
+      "seed": 231953,
+      "position_offset_m": [
+        -2.234327910082992,
+        -0.22,
+        0.015006255513482322
+      ]
+    },
+    {
+      "id": "coast_near_left",
+      "seed": 232002,
+      "position_offset_m": [
+        -2.184327910082992,
+        -0.218,
+        -0.011993744486517677
+      ]
+    }
+  ],
+  "initialize_reference_from_estimate": true,
+  "scheduled_separation": true,
+  "check_initial_rate_demand": true,
+  "separation_motor_lead": false,
+  "scheduled_release_reference": "time_s",
+  "scheduled_release_offset_s": 0.01,
+  "footprint_reserve": {
+    "horizon_s": 0.04,
+    "attitude_stress_deg": 0.5,
+    "position_stress_m": 0.003,
+    "velocity_stress_m_s": 0.022
+  },
+  "release_profiles": [
+    {
+      "id": "offset_-0.008",
+      "normal_speed_m_s": 0.065,
+      "depth_m": 0.0005,
+      "alignment_s": 0.06,
+      "durations_s": [
+        1.0504479484065303
+      ],
+      "surface_alignment": {
+        "normal_accel_m_s2": 0.5,
+        "full_surface_lead_s": 0.02,
+        "maximum_gap_span_m": 5e-05,
+        "center_slope_offset_m": -0.008
+      },
+      "slope_speed_m_s": 0.08
+    },
+    {
+      "id": "offset_-0.006",
+      "normal_speed_m_s": 0.065,
+      "depth_m": 0.0005,
+      "alignment_s": 0.06,
+      "durations_s": [
+        1.0504479484065303
+      ],
+      "surface_alignment": {
+        "normal_accel_m_s2": 0.5,
+        "full_surface_lead_s": 0.02,
+        "maximum_gap_span_m": 5e-05,
+        "center_slope_offset_m": -0.006
+      },
+      "slope_speed_m_s": 0.08
+    }
+  ],
+  "command_continuous_splice": true,
+  "forward_braking_s": 0.332028151541377,
+  "leveling_clearance_m": 0.005,
+  "braking_vertical_waypoint": [
+    -0.015645111815185242,
+    -0.004463312974532617,
+    0.9470606767650569,
+    9.01971107417601
+  ],
+  "braking_forward_waypoint": [
+    0.0031211135622223113,
+    0.010454603367854384,
+    -7.612767172983701e-11,
+    0.06250934522503204
+  ],
+  "separation_normal_accel_m_s2": 3.0,
+  "incremental_clearance_recovery": true,
+  "recovery_motor_lead": true,
+  "recovery_reference_feedforward": true,
+  "guidance": {
+    "region_bounds_m": [
+      [
+        0.18,
+        -0.015,
+        -0.21
+      ],
+      [
+        0.26,
+        0.015,
+        -0.13
+      ]
+    ],
+    "durations_s": [
+      1.5,
+      1.7
+    ],
+    "decision_horizon_s": 4.0
+  },
+  "green_guidance": {
+    "allow_terminal": true,
+    "guidance_duration_s": 1.0,
+    "approach_speed_m_s": 0.45,
+    "minimum_moving_speed_m_s": 0.12,
+    "decision_horizon_s": 16.0,
+    "braking_distance_m": 0.28,
+    "prediction_position_limit_m": 0.003,
+    "prediction_velocity_limit_m_s": 0.022,
+    "search": {
+      "handover_leads_s": [
+        0.06,
+        0.11,
+        0.16
+      ],
+      "terminal_durations_s": [
+        0.8403583587252244,
+        1.0504479484065303,
+        1.2605375380878363
+      ],
+      "maximum_candidates_per_query": 9,
+      "diagnostic_wall_limit_s": 20.0,
+      "dense_sample_s": 0.001,
+      "scene_sample_s": 0.005
+    },
+    "inverse_arrival": {
+      "contracts": [
+        {
+          "distance_m": 0.38,
+          "parameters": [
+            0.4890844662912668,
+            0.09179803655525437,
+            -0.06397716687884283,
+            0.8933945112403171
+          ],
+          "objective_calls": 65,
+          "residual_squared": 0.0,
+          "optimizer": "COMPLETED",
+          "original_precheck": [
+            {
+              "profile": "default",
+              "duration_s": 0.8933945112403171,
+              "blend_s": 0.0,
+              "rejection": null,
+              "feasible": true
+            }
+          ],
+          "independent": {
+            "status": "SAMPLED_PASS",
+            "failures": [],
+            "sample_count": 895,
+            "maximum_sample_dt_s": 0.0009993227195082555,
+            "plane_crossing_s": 0.8865727218730779,
+            "contact_point_tangent_max_m_s": 0.24722397322441358,
+            "contact_point_normal_range_m_s": [
+              0.03485741981566463,
+              0.11240309988067433
+            ],
+            "minimum_finite_edge_margin_m": 0.00721080148396297,
+            "minimum_precontact_hull_plane_gap_m": 4.9998762755359855e-05,
+            "maximum_contact_attitude_error_deg": 3.0310947830897454,
+            "peak_reference_speed_m_s": 0.5406168206660164,
+            "peak_reference_tilt_deg": 27.497815914504667,
+            "minimum_position_margin_m": 0.1899999999999995,
+            "peak_finite_difference_rate_rad_s": 3.8151973446252097,
+            "motor_demand": {
+              "peak_reference_rate_rad_s": 3.8122472209045055,
+              "peak_reference_alpha_rad_s2": 84.09353633130144,
+              "minimum_predicted_motor_command_N": 0.17780764193613754,
+              "maximum_predicted_motor_command_N": 0.48538846186273527
+            },
+            "motor_model": "Original first-order activation and inverse lead; nominal reference, not actual response",
+            "footprint_reserve": {
+              "accepted": true,
+              "minimum_reserve_m": 0.003950884604356266,
+              "axis_reserve_m": [
+                0.004452689019030612,
+                0.003950884604356266
+              ],
+              "horizon_s": 0.04,
+              "attitude_stress_deg": 0.5,
+              "position_stress_m": 0.003,
+              "velocity_stress_m_s": 0.022,
+              "confidence": "ASSUMED_STRESS_NOT_CALIBRATED",
+              "model": "TANGENTIAL_GRAVITY_COAST; no contact/friction or finite-body guarantee"
+            },
+            "coast_speed_squared_m2_s2": 0.09633251769562653,
+            "coast_model": "40 ms tangential gravity coast; no impulse, friction or recovery controller",
+            "continuous_swept_clearance": "NOT_CERTIFIED",
+            "nonsmooth_contact": "UNKNOWN",
+            "estimated_5mm_gate": "UNKNOWN_POSTIMPACT",
+            "separation_8cm": "NOT_RUN",
+            "stable_hold_1s": "NOT_RUN",
+            "sensor_driven_recovery": "NOT_RUN"
+          },
+          "scene": {
+            "passed": true,
+            "reason": null
+          },
+          "eligible": true,
+          "hypothetical_arrival": true,
+          "actual_guidance_reachability": "NOT_RUN"
+        },
+        {
+          "distance_m": 0.44,
+          "parameters": [
+            0.47268752168301365,
+            0.11,
+            -0.04,
+            1.0326387587936303
+          ],
+          "objective_calls": 45,
+          "residual_squared": 9.175333452706987e-25,
+          "optimizer": "COMPLETED",
+          "original_precheck": [
+            {
+              "profile": "default",
+              "duration_s": 1.0326387587936303,
+              "blend_s": 0.0,
+              "rejection": null,
+              "feasible": true
+            }
+          ],
+          "independent": {
+            "status": "SAMPLED_PASS",
+            "failures": [],
+            "sample_count": 1034,
+            "maximum_sample_dt_s": 0.0009996502989291223,
+            "plane_crossing_s": 1.0258169694263903,
+            "contact_point_tangent_max_m_s": 0.2406261194883118,
+            "contact_point_normal_range_m_s": [
+              0.03733557255600801,
+              0.11186660445475143
+            ],
+            "minimum_finite_edge_margin_m": 0.007210785219231797,
+            "minimum_precontact_hull_plane_gap_m": 4.99987627557236e-05,
+            "maximum_contact_attitude_error_deg": 2.799532119838625,
+            "peak_reference_speed_m_s": 0.5519896884676647,
+            "peak_reference_tilt_deg": 27.497815914504567,
+            "minimum_position_margin_m": 0.13000000000000078,
+            "peak_finite_difference_rate_rad_s": 3.800361251058325,
+            "motor_demand": {
+              "peak_reference_rate_rad_s": 3.800361251058325,
+              "peak_reference_alpha_rad_s2": 81.39361043295736,
+              "minimum_predicted_motor_command_N": 0.18271130363025553,
+              "maximum_predicted_motor_command_N": 0.4814533172219082
+            },
+            "motor_model": "Original first-order activation and inverse lead; nominal reference, not actual response",
+            "footprint_reserve": {
+              "accepted": true,
+              "minimum_reserve_m": 0.003950884604356266,
+              "axis_reserve_m": [
+                0.004452689019030432,
+                0.003950884604356266
+              ],
+              "horizon_s": 0.04,
+              "attitude_stress_deg": 0.5,
+              "position_stress_m": 0.003,
+              "velocity_stress_m_s": 0.022,
+              "confidence": "ASSUMED_STRESS_NOT_CALIBRATED",
+              "model": "TANGENTIAL_GRAVITY_COAST; no contact/friction or finite-body guarantee"
+            },
+            "coast_speed_squared_m2_s2": 0.09633251769562351,
+            "coast_model": "40 ms tangential gravity coast; no impulse, friction or recovery controller",
+            "continuous_swept_clearance": "NOT_CERTIFIED",
+            "nonsmooth_contact": "UNKNOWN",
+            "estimated_5mm_gate": "UNKNOWN_POSTIMPACT",
+            "separation_8cm": "NOT_RUN",
+            "stable_hold_1s": "NOT_RUN",
+            "sensor_driven_recovery": "NOT_RUN"
+          },
+          "scene": {
+            "passed": true,
+            "reason": null
+          },
+          "eligible": true,
+          "hypothetical_arrival": true,
+          "actual_guidance_reachability": "NOT_RUN"
+        },
+        {
+          "distance_m": 0.5,
+          "parameters": [
+            0.5052556485303049,
+            0.11,
+            -0.04,
+            1.0899817283379254
+          ],
+          "objective_calls": 55,
+          "residual_squared": 0.0,
+          "optimizer": "COMPLETED",
+          "original_precheck": [
+            {
+              "profile": "default",
+              "duration_s": 1.0899817283379254,
+              "blend_s": 0.0,
+              "rejection": null,
+              "feasible": true
+            }
+          ],
+          "independent": {
+            "status": "SAMPLED_PASS",
+            "failures": [],
+            "sample_count": 1091,
+            "maximum_sample_dt_s": 0.0009999832370073403,
+            "plane_crossing_s": 1.0831599389706899,
+            "contact_point_tangent_max_m_s": 0.2203619074191473,
+            "contact_point_normal_range_m_s": [
+              0.04623317087731344,
+              0.11295656777778666
+            ],
+            "minimum_finite_edge_margin_m": 0.007210769230798324,
+            "minimum_precontact_hull_plane_gap_m": 4.999876275514924e-05,
+            "maximum_contact_attitude_error_deg": 2.1764856680593048,
+            "peak_reference_speed_m_s": 0.5807497997494568,
+            "peak_reference_tilt_deg": 27.497815914504613,
+            "minimum_position_margin_m": 0.07000000000000028,
+            "peak_finite_difference_rate_rad_s": 3.5226952387901425,
+            "motor_demand": {
+              "peak_reference_rate_rad_s": 3.522623921370629,
+              "peak_reference_alpha_rad_s2": 74.89434003056961,
+              "minimum_predicted_motor_command_N": 0.20152546628869883,
+              "maximum_predicted_motor_command_N": 0.4636812034608694
+            },
+            "motor_model": "Original first-order activation and inverse lead; nominal reference, not actual response",
+            "footprint_reserve": {
+              "accepted": true,
+              "minimum_reserve_m": 0.003950884604356266,
+              "axis_reserve_m": [
+                0.004452689019030723,
+                0.003950884604356266
+              ],
+              "horizon_s": 0.04,
+              "attitude_stress_deg": 0.5,
+              "position_stress_m": 0.003,
+              "velocity_stress_m_s": 0.022,
+              "confidence": "ASSUMED_STRESS_NOT_CALIBRATED",
+              "model": "TANGENTIAL_GRAVITY_COAST; no contact/friction or finite-body guarantee"
+            },
+            "coast_speed_squared_m2_s2": 0.09633251769563558,
+            "coast_model": "40 ms tangential gravity coast; no impulse, friction or recovery controller",
+            "continuous_swept_clearance": "NOT_CERTIFIED",
+            "nonsmooth_contact": "UNKNOWN",
+            "estimated_5mm_gate": "UNKNOWN_POSTIMPACT",
+            "separation_8cm": "NOT_RUN",
+            "stable_hold_1s": "NOT_RUN",
+            "sensor_driven_recovery": "NOT_RUN"
+          },
+          "scene": {
+            "passed": true,
+            "reason": null
+          },
+          "eligible": true,
+          "hypothetical_arrival": true,
+          "actual_guidance_reachability": "NOT_RUN"
+        }
+      ],
+      "duration_bounds_s": [
+        0.85,
+        1.6
+      ],
+      "guidance_duration_bounds_s": [
+        0.5,
+        8.0
+      ]
+    },
+    "tracking_feedback": true,
+    "state_conditioned": true,
+    "contact_feedback": {
+      "enabled": true,
+      "forward_policy": "CONTACT_FEEDBACK_PHYSICAL_GATES",
+      "moving_splice": "DIRECT_PARENT_C3",
+      "execution": "LOCAL_SENSOR_ESTIMATED_CONTACT",
+      "alignment_candidates_s": [
+        0.06,
+        0.04
+      ],
+      "terminal_first_apply_lead_s": 0.04,
+      "normal_coast_selection": true
+    }
+  },
+  "moving_braking_boundary": true,
+  "navigation": {
+    "corridor_relative_m": [
+      [
+        -2.8,
+        -0.4,
+        -0.26
+      ],
+      [
+        -0.18169999999999867,
+        0.4,
+        0.32
+      ]
+    ],
+    "start_scope": "airborne in hangar direction, not a physical hangar takeoff"
+  },
+  "scene_cache": "/home/shiuhou/Projects/rm27_drones/components/rm27_sim/artifacts/asm2_handover/long_approach_01/scene",
+  "calibrate_startup_gyro": true,
+  "initial_alignment": {
+    "force_reference": "COMMAND_MOTOR_RESPONSE",
+    "not_before_s": 0.88
+  },
+  "gyro_filter_phase_lead": {
+    "sample_hz": 2000.0,
+    "internal_cutoff_hz": 532.0,
+    "software_cutoff_hz": 80.0
+  },
+  "research_motor_inverse_ticks": 3.0,
+  "research_tracking_gains": {
+    "kp": 18.0,
+    "kv": 8.0
+  },
+  "approach_position_gain_per_s2": 18.0,
+  "approach_velocity_gain_per_s": 8.0,
+  "recovery_controller": "approach_tracker",
+  "scheduled_recovery_retreat_speed_m_s": 0.15,
+  "terminal_normal_tracking_gains": {
+    "kp": 64.0,
+    "kv": 16.0
+  }
+}

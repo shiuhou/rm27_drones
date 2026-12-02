@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import numpy as np
+from .artifacts_gc import open_jsonl
 from .route_experiment import path_distance
 
 
@@ -15,7 +16,7 @@ def analyze(run_dir, output):
     points = np.asarray(meta['route_audit']['waypoints_world_m'])
     errors, speeds, samples = [], [], []
     contact_frames = 0
-    with (run_dir/'frames.jsonl').open() as stream:
+    with open_jsonl(run_dir, 'frames.jsonl') as stream:
         for i, line in enumerate(stream):
             row = json.loads(line)
             if row['phase'] != 'ROUTE':

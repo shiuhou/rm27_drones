@@ -166,6 +166,13 @@ scenario closure. The original delivery's 80 tests passed both `/usr/bin/python3
 in system Python. Relevant localization
 and historical exchange regression: **12 PASS, 1 pre-existing FAIL**. The failure
 is the original preflight rejection, before any full-chain worker is launched.
+Current-worktree recheck (2026-11-18): **109 tests PASS**, with the same historical
+regression failure. All three recorded Snapshots retain their original digests;
+six RL/Non-RL constructor receipts now retain the actual module paths/hashes and
+native values. See `.agents/runs/g0_handover/admission_recheck.json` and the
+`navigation/admission_recheck_{requests,rl,non_rl}.jsonl` replay evidence.
+These results supersede the old test count for the current checkout only;
+the original 101-test results and source identities remain historical evidence.
 Native-constructor tests use the existing local RL `.venv`
 and root MuJoCo environment, without modifying either environment or PYTHONPATH.
 RL's environment lacks `jsonschema`; admission runs in the Exchange environment
@@ -253,7 +260,15 @@ running model-dependent checks. No model or geometry equivalence is implied.
 
 The original 80-test result belongs to the preceding provisioned local delivery.
 The 101-test closure suite additionally requires the hash-pinned navigation archive
-above. Closure changes have not been committed or pushed.
+above. The closure was subsequently published on 2026-11-18 as
+`19846d09ec7d6da2d4e48c790be2b95b59a507be` on `astra/research` (11 selected
+files), as recorded in `.agents/runs/g0_handover/release/publication.json`.
+It is also an ancestor of the saved 2026-11-26 main delivery `40ebadf`.
+The original dirty checkout was not switched to that release.
+The historical receiver receipt verifies package bytes only: behavior tests
+were BLOCKED by missing compatible dependencies, with zero tests run; runtime
+adoption and native integration remain NOT_RUN. No remote recheck was performed
+for this documentation update.
 A fresh checkout additionally needs the pinned ULog, navigation JSONL/summary
 and native consumer environments to repeat all 80 tests. Tests requiring these
 inputs must not be reported PASS when inputs are unavailable. The recorded

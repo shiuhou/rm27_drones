@@ -1,8 +1,8 @@
 # RM27 Onboard
 
 **RK3576 是唯一機載平台（2026-11-11）。** 不再使用 M3C 硬體。
-既有 P1 在 RK3576 執行，其 Linux detector 仍使用歷史 M3C Tracking 來源；
-此平台決定沒有改動該 release、建置依賴或驗收範圍。
+現行 Linux detector 與影像管線由 `components/rm27_tracking_rk3576/` 提供；
+既有 P1 的歷史建置來源依該 release manifest 保留，M3C 不是新建置的部署依賴。
 
 機載子工程位於總倉 `onboard/`。需求、設計和階段見
 [SPEC](.agents/docs/SPEC.md)、[DESIGN](.agents/docs/DESIGN.md)、
@@ -498,13 +498,6 @@ frame metadata與summary記錄原值、新值及合成光照來源。不能把�
 本輪同22幀原漫反射條件0檢出；明示燈亮後18幀確認（每段先2幀追蹤初始化）。
 
 ### 保存參考的 PX4 追蹤候選
-
-
-發布版本只支援這份普通 `Reference` 及其 ancestry，未包含其他接觸研究的複合 reference
-實作或候選搜尋 runner。`reference_codec.py` 與 `asm2_contact_control.py` 保留原錄製所綁定的
-來源位元組；`planning_policy.py` 是該 owner 的必要支援。被動 planning serializer 明確拒絕
-其他 reference 類型。原始 trace、config、identity 和模型須另行提供，不能只憑 clone 宣稱已重現。
-
 
 `python/reference_mission.py` 重用首飛的起飛、保持、健康／接管檢查和 LAND。
 先在 `RATE_HANDOVER` 發送零角速度與固定懸停推力，等待 PX4 心跳反映姿態控制層釋放，

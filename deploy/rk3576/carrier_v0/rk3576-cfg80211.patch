@@ -1,0 +1,11 @@
+--- a/aic8800_fdrv/rwnx_main.c
++++ b/aic8800_fdrv/rwnx_main.c
+@@ -4390,7 +4390,7 @@
+ 		goto end;
+ 	} else {
+ 		INIT_WORK(&csa->work, rwnx_csa_finish);
+-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0)
++#if defined(RM27_RK3576_CSA_NOTIFY_5ARGS) || LINUX_VERSION_CODE >= KERNEL_VERSION(6, 9, 0)
+ 		cfg80211_ch_switch_started_notify(dev, &csa->chandef, 0, params->count, false);
+ #elif LINUX_VERSION_CODE >= HIGH_KERNEL_VERSION4
+ 		cfg80211_ch_switch_started_notify(dev, &csa->chandef, 0, params->count, false, 0);

@@ -4,12 +4,24 @@ This directory owns the camera-based part of RM27 perception. It is the home
 for both localization and recognition; `vision` is not an independent layer
 beside `perception`.
 
-- `M3C_OS04A10_SLAM_实验起步包_v1/` defines the M3C + OS04A10 monocular
-  camera calibration, localization and SLAM experiment route.
-- `maixcam2_dart_vision/` contains the device-side MaixCDK target/green-light
-  and red/blue armor recognition application, replay tools, configuration and
-  reports. Its output is the versioned `TargetEstimate` consumed by the rest of
-  `rm27/perception/`.
+RK3576 is the only active onboard platform (2026-11-11). See
+[Onboard](../../../onboard/README.md) and the root
+[platform decision](../../../docs/INTEGRATION.md#platform-decision--2026-11-11).
+
+- `M3C_OS04A10_SLAM_实验起步包_v1/` records the historical M3C + OS04A10
+  calibration and monocular localization/SLAM baseline.
+- [RK3576 Tracking](../../../components/rm27_tracking_rk3576/README.md) owns the
+  active camera and recording pipeline and Linux green-marker detector/tracker.
+- `rm27_tracking_m3c/` retains the MaixCAM2 source, replay, configuration and
+  reports as historical material, including source provenance of the existing
+  RK3576 P1 Linux detector.
+
+M3C, MaixCAM2/MaixCDK and AXMODEL platform content, including later upstream
+updates, is [historical reference material](../../../docs/LEGACY_COMPONENTS.md)
+(2026-11-23). Platform-specific commands and results under this directory are
+preserved for reproduction; they do not define current development or deployment.
+The RK3576-owned portable detector and generic compatibility contracts retain
+their existing interfaces and evidence.
 
 The two tracks answer different perception questions and must keep their
 evidence separate: camera recognition answers *what target is visible and where

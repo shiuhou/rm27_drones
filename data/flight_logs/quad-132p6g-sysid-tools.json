@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "batch_manifest": "quad-132p6g-identification.json",
+  "site_url": "https://sysid.tools/",
+  "expected_wasm_sha256": "b35d52e054694bec34e6623fcf47b2c581d49e8875b16214c3d8a065a18511e2",
+  "model": {
+    "mass": 0.1326,
+    "gravity": 9.81,
+    "rotor_positions": [[0.0275, -0.041, 0.001444726566396], [-0.0275, 0.041, 0.001444726566396], [0.0275, 0.041, 0.001444726566396], [-0.0275, -0.041, 0.001444726566396]],
+    "rotor_thrust_directions": [[0, 0, 1], [0, 0, 1], [0, 0, 1], [0, 0, 1]],
+    "rotor_torque_directions": [[0, 0, -1], [0, 0, -1], [0, 0, 1], [0, 0, 1]]
+  },
+  "geometry_provenance": "ASM2 CAD motor centers in FLU about existing COM, PX4 motor order; same-COM assumption, no change to logged PX4 positions",
+  "fit_roles": {"thrust": ["z"], "roll_pitch": ["roll_pitch"], "yaw": ["yaw"]},
+  "tau_scan": {"start_s": 0.005, "end_s": 0.2, "steps": 100, "exponents": [false, true, true]},
+  "inertia_ratio": 1.879,
+  "inertia_ratio_provenance": "website default 2*Izz/(Ixx+Iyy); assumed, not a measurement"
+}

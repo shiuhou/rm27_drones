@@ -14,24 +14,9 @@ import numpy as np
 
 from .handover import Blocked, _require, digest
 from .handover_consumers import project_px4_decision_values
+from .non_rl_navigation import reference_content
 from .px4_handover import EXTENSION
 from .validation import loads_json
-
-
-def _plain_reference_content(reference):
-    """Use the published owner serializer for this pinned ordinary ancestry.
-
-    The PX4 candidate contains only ordinary Reference objects. Other research
-    wrappers need their owning serializer and cannot be reduced to this schema.
-    """
-    from rm27_non_rl.asm2_contact_control import Reference
-    from rm27_non_rl.asm2_integrated import reference_record
-
-    _require(type(reference) is Reference, 'PX4 planning requires an ordinary saved Reference')
-    record = reference_record(reference)
-    if reference.previous is not None:
-        record['previous'] = _plain_reference_content(reference.previous)
-    return record
 
 
 def _read(path, expected, limit):
@@ -176,7 +161,7 @@ def prepare_px4_planning_inputs(snapshot, registry, *, decision, candidate,
     route = mission['reference']
     _require(mission['passed'] and mission['sources_unchanged'] and route['candidate'] == candidate.receipt
              and route['registration'] == reference_registration, 'saved parent registration differs from capture')
-    _require(digest(candidate.record) == candidate.receipt['reference_sha256'] == digest(_plain_reference_content(candidate.reference)),
+    _require(digest(candidate.record) == candidate.receipt['reference_sha256'] == digest(reference_content(candidate.reference)),
              'saved parent polynomial or ancestry changed')
     for name, value in (('config', candidate.config), ('plant_metadata', candidate.metadata)):
         item = candidate.receipt[name]

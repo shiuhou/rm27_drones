@@ -108,6 +108,7 @@ _SEPTIC_DERIVATIVES = tuple(
     np.asarray([factorial(k) / factorial(k-order) for k in range(order, 8)])
     for order in range(4)
 )
+_SEPTIC_POWERS = np.arange(8)
 
 
 @dataclass(frozen=True)
@@ -165,11 +166,10 @@ class Reference:
         elapsed = np.asarray(times) - self.start
         duration = self.trajectory.duration
         t = np.clip(elapsed/duration, 0., 1.)
-        powers = t[:, None] ** np.arange(8)
-        values = np.asarray([
-            (powers[:, :8-order] * weights) @ self.trajectory.c[order:] / duration**order
-            for order, weights in enumerate(_SEPTIC_DERIVATIVES)
-        ])
+        powers = t[:, None] ** _SEPTIC_POWERS
+        values = np.empty((4, len(t), 3))
+        for order, weights in enumerate(_SEPTIC_DERIVATIVES):
+            values[order] = (powers[:, :8-order] * weights) @ self.trajectory.c[order:] / duration**order
         tail = np.maximum(elapsed-duration, 0.)[:, None]
         values[0] += tail*values[1] + .5*tail**2*values[2]
         values[1] += tail*values[2]
@@ -275,7 +275,8 @@ class ContactGeometry:
         pad_gaps = local_normals @ self.pads.T + plane_distance[:, None]
         lowest_pad = pad_gaps.min(axis=1)
         # Require the desired pad to lead the full aircraft at the plane.
-        if np.any((local_normals @ self.airframe.T + plane_distance[:, None]).min(axis=1)
+        from .terminal_selection import _minimum_support
+        if np.any(_minimum_support(local_normals, self.airframe) + plane_distance
                   <= np.minimum(lowest_pad, 0.)):
             return None
         hit = np.flatnonzero(lowest_pad <= 0.)
@@ -289,7 +290,7 @@ class ContactGeometry:
         indices = near[indices]
         lever = np.einsum('nij,nj->ni', rotation[indices], self.pads[points])
         position = offset[indices] + lever
-        velocity = vel[indices] + np.cross(rate[indices], lever)
+        velocity = vel[indices] + _cross3(rate[indices], lever)
         closing = -(velocity @ n)
         tangent = np.linalg.norm(velocity @ axes, axis=1)
         attitude = np.degrees(np.arccos(np.clip((np.einsum('ij,nij->n', frame, rotation[near])-1.)/2., -1., 1.)))
@@ -301,7 +302,7 @@ class ContactGeometry:
         k = int(np.argmin(pad_gaps[first]))
         lever = rotation[first] @ self.pads[k]
         contact_position = pos[first] + lever
-        contact_velocity = vel[first] + np.cross(rate[first], lever)
+        contact_velocity = vel[first] + _cross3(rate[first], lever)
         preview = dict(time_s=float(times[first]), position_m=contact_position.tolist(),
                        velocity_m_s=contact_velocity.tolist(), normal_speed_m_s=float(-contact_velocity @ n),
                        tangent_speed_m_s=float(np.linalg.norm(contact_velocity @ axes)),
@@ -761,13 +762,13 @@ class ApproachTracker:
         omega = (body_from_world @ rate[:-1, :, None]).squeeze(-1)
         alpha = (body_from_world @ world_alpha[:, :, None]).squeeze(-1)
         thrust = self.mass * np.linalg.norm(force[:-1], axis=1)
-        torque = alpha*self.inertia + np.cross(omega, omega*self.inertia)
+        torque = alpha*self.inertia + _cross3(omega, omega*self.inertia)
         if activation is not None:
             # Reserve the first tick for correcting measured rate mismatch.
             actual = state.omega_body
             desired = state.rotation.T @ rate[0]
             angular_acceleration = state.rotation.T @ world_alpha[0] + self.rate_gain*(desired-actual)
-            torque[0] = angular_acceleration*self.inertia + np.cross(actual, actual*self.inertia)
+            torque[0] = angular_acceleration*self.inertia + _cross3(actual, actual*self.inertia)
             thrust[0] = self.mass * (force[0] @ state.rotation[:, 2])
             if diagnostic is not None:
                 diagnostic['first_tick_correction'] = dict(

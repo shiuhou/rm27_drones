@@ -39,8 +39,33 @@ class PendingPlan:
         return None
 
 
+def parent_support(previous, when, blend, delay):
+    """Finite reference support, including every old-reference blend sample.
+
+    This is mathematical support only, not a lease or scene-clearance certificate.
+    No reference evaluation or extension is performed by this check.
+    """
+    required = when + blend + delay
+    finite = np.isfinite([previous.start, previous.end, when, blend, delay]).all()
+    reason = None
+    if not finite or blend < 0. or delay < 0. or not previous.start-1e-9 <= when <= previous.end+1e-9:
+        reason = 'PARENT_QUERY_OUTSIDE_DOMAIN'
+    elif required > previous.end+1e-9:
+        reason = 'PARENT_SPLICE_HORIZON_EXPIRED'
+    ancestor = getattr(previous, 'previous', None)
+    blend_end = previous.start+getattr(previous, 'blend', 0.)+getattr(previous, 'blend_delay_s', 0.)
+    if reason is None and ancestor is not None and when < blend_end:
+        inherited = parent_support(ancestor, when, 0., min(required, blend_end)-when)
+        if not inherited['passed']:
+            reason = 'PARENT_ANCESTOR_SUPPORT_EXPIRED'
+    return dict(passed=reason is None, reason=reason, required_until_s=required,
+                parent_end_s=previous.end)
+
+
 def continuous(old, new, when, tracker, state):
     """Same tracker state must produce the same command at a splice."""
+    if not parent_support(old, when, new.blend, new.blend_delay_s)['passed']:
+        return False
     if not np.allclose(old.at(when), new.at(when), atol=1e-8, rtol=0):
         return False
     a, b = deepcopy(tracker), deepcopy(tracker)
@@ -72,16 +97,92 @@ def adjustment(observation, tracker, config, previous, *, kind, duration):
                      s.timestamp, previous, config['plan_blend_s'][0], blend_delay_s=tracker.dt)
 
 
-def adjustment_feasible(obs, ref, tracker, config, activation):
-    times = np.linspace(ref.start, ref.end, int(np.ceil(ref.trajectory.duration/tracker.dt))+1)
+def adjustment_feasible(obs, ref, tracker, config, activation, *, diagnostic=None):
+    """Original sampled gate, optionally explaining its first short-circuit.
+
+    The opt-in sink is replaced per call. Later gates remain NOT_RUN after an
+    upstream rejection; recorded times describe samples, not continuous extrema.
+    No controller command, model propagation or additional qualification occurs.
+    """
+    def record(name, failed, **values):
+        diagnostic['gates'][name] = dict(status='FAIL' if failed else 'PASS', **values)
+        if failed:
+            diagnostic.update(status='FAIL', first_failed_gate=name)
+
+    def sample_value(values, limit, *, lower=False, inclusive=False):
+        comparison = (values <= limit if inclusive else values < limit) if lower else values > limit
+        failing = np.argwhere(comparison)
+        first = None if not len(failing) else failing[0]
+        margin = values-limit if lower else limit-values
+        minimum = np.unravel_index(int(np.argmin(margin)), margin.shape)
+        return dict(limit=np.asarray(limit).tolist(), margin=float(np.min(margin)),
+            minimum_margin_time_s=float(times[minimum[0]]),
+            first_violation=None if first is None else dict(time_s=float(times[first[0]]),
+                sample_index=int(first[0]), axis=None if len(first)==1 else int(first[1]),
+                value=float(values[tuple(first)])),
+            time_semantics='SAMPLED_REFERENCE_TIME_NOT_CONTINUOUS_BOUND')
+
+    if diagnostic is not None:
+        diagnostic.clear()
+        diagnostic.update(status='NOT_RUN', first_failed_gate=None,
+            order='CHECKER_SHORT_CIRCUIT_NOT_GLOBAL_EARLIEST_ACROSS_ALL_GATES',
+            gates={name:dict(status='NOT_RUN') for name in (
+                'PARENT_SUPPORT', 'POSITION_LOWER', 'POSITION_UPPER', 'SPEED',
+                'VERTICAL_FORCE', 'TILT', 'REFERENCE_DEMAND')},
+            reference_demand=dict(status='NOT_RUN'))
+    if ref.previous is not None:
+        support = parent_support(ref.previous, ref.start, ref.blend, ref.blend_delay_s)
+        if diagnostic is not None:
+            record('PARENT_SUPPORT', not support['passed'], support=support)
+        if not support['passed']:
+            return False
+    elif diagnostic is not None:
+        record('PARENT_SUPPORT', False, reason='NO_PARENT_REQUIRED')
+    times = np.linspace(ref.start, ref.end, int(np.ceil((ref.end-ref.start)/tracker.dt))+1)
     p,v,a,j = ref.samples(times)
     lo,hi = np.asarray(config['flight_box_relative_m'])+obs.target.position
     force = a+GRAVITY
-    if (np.any(p < lo) or np.any(p > hi) or np.max(np.linalg.norm(v,axis=1)) > .85*config['maximum_speed_m_s']
-        or np.any(force[:,2] <= 3.) or np.max(np.degrees(np.arctan2(np.linalg.norm(force[:,:2],axis=1),force[:,2]))) > config['maximum_tilt_deg']-5.):
+    failed = np.any(p < lo)
+    if diagnostic is not None:
+        diagnostic.update(sample_count=len(times), start_s=float(times[0]), end_s=float(times[-1]),
+            maximum_sample_dt_s=float(np.diff(times).max()))
+        record('POSITION_LOWER', failed, unit='m', **sample_value(p,lo,lower=True))
+    if failed:
+        return False
+    failed = np.any(p > hi)
+    if diagnostic is not None:
+        record('POSITION_UPPER', failed, unit='m', **sample_value(p,hi))
+    if failed:
+        return False
+    speed = np.linalg.norm(v,axis=1)
+    speed_limit = .85*config['maximum_speed_m_s']
+    failed = np.max(speed) > speed_limit
+    if diagnostic is not None:
+        record('SPEED', failed, unit='m/s', peak=float(np.max(speed)), **sample_value(speed,speed_limit))
+    if failed:
+        return False
+    failed = np.any(force[:,2] <= 3.)
+    if diagnostic is not None:
+        record('VERTICAL_FORCE', failed, unit='m/s^2', minimum=float(np.min(force[:,2])),
+            **sample_value(force[:,2],3.,lower=True,inclusive=True))
+    if failed:
+        return False
+    tilt = np.degrees(np.arctan2(np.linalg.norm(force[:,:2],axis=1),force[:,2]))
+    tilt_limit = config['maximum_tilt_deg']-5.
+    failed = np.max(tilt) > tilt_limit
+    if diagnostic is not None:
+        record('TILT', failed, unit='deg', peak=float(np.max(tilt)), **sample_value(tilt,tilt_limit))
+    if failed:
         return False
     r,w = _reference_attitude_and_rate(a,j)
-    return tracker.reference_demand(times,force,r,w,obs.vehicle,activation) is not None
+    demand = tracker.reference_demand(times,force,r,w,obs.vehicle,activation,
+        **({} if diagnostic is None else dict(diagnostic=diagnostic['reference_demand'])))
+    passed = demand is not None
+    if diagnostic is not None:
+        record('REFERENCE_DEMAND', not passed,
+            first_failed_subgate=diagnostic['reference_demand'].get('first_failed_gate'))
+        diagnostic['status'] = 'PASS' if passed else 'FAIL'
+    return passed
 
 
 class AutonomousGuidance:

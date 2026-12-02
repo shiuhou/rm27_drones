@@ -50,7 +50,33 @@ def read_json(path):
     return loads_json(path.read_text(encoding='utf-8'), label=str(path))
 
 
+def _finite_json_builtins(value):
+    """Fast common case; detailed diagnostics and subclasses use the old walk."""
+    kind = type(value)
+    if value is None or kind in (str, bool, int):
+        return True
+    if kind is float:
+        return math.isfinite(value)
+    if kind is list:
+        for child in value:
+            if not _finite_json_builtins(child):
+                return False
+        return True
+    if kind is dict:
+        for key, child in value.items():
+            if type(key) is not str or not _finite_json_builtins(child):
+                return False
+        return True
+    return False
+
+
 def require_json_value(value, *, path='$'):
+    """Validate finite JSON, constructing an error path only on the slow path."""
+    if not _finite_json_builtins(value):
+        _require_json_value(value, path=path)
+
+
+def _require_json_value(value, *, path):
     """Reject values that cannot be represented faithfully as finite JSON.
 
     In-memory adapter inputs need the same numeric restrictions as JSONL input;
@@ -64,13 +90,13 @@ def require_json_value(value, *, path='$'):
         return
     if isinstance(value, list):
         for index, child in enumerate(value):
-            require_json_value(child, path=f'{path}[{index}]')
+            _require_json_value(child, path=f'{path}[{index}]')
         return
     if isinstance(value, dict):
         for key, child in value.items():
             if not isinstance(key, str):
                 raise ValueError(f'{path}: JSON object member must be a string')
-            require_json_value(child, path=f'{path}.{key}')
+            _require_json_value(child, path=f'{path}.{key}')
         return
     raise ValueError(f'{path}: unsupported JSON value {type(value).__name__}')
 
@@ -81,11 +107,33 @@ def schemas():
             for path in sorted((BUNDLE / 'schemas').glob('*.schema.json'))}
 
 
+@lru_cache(maxsize=1)
+def _registry():
+    if Registry is None:
+        return None
+    # Modern jsonschema resolves unevaluatedProperties through referencing,
+    # independently of its deprecated RefResolver. Register complete source
+    # documents so their internal fragments retain the correct base URI.
+    # Registry's default retriever always refuses unknown resources.
+    return Registry().with_resources(
+        (uri, Resource.from_contents(schema)) for uri, schema in schemas().items()
+    )
+
+
 class LocalResolver(RefResolver):
     # Keep the installed jsonschema 4.10 API used by Phase 2. Unknown references,
     # including file/HTTP URIs, must fail without attempting retrieval.
     def resolve_remote(self, uri):
         raise ValueError(f'Unregistered offline schema: {uri}')
+
+
+@lru_cache(maxsize=None)
+def _cached_validator(reference):
+    entry = {'$schema': DIALECT, '$ref': BASE + reference}
+    registry = _registry()
+    if registry is not None:
+        return Draft202012Validator(entry, registry=registry)
+    return Draft202012Validator(entry, resolver=LocalResolver.from_schema(entry, store=schemas()))
 
 
 def validator_for(reference):
@@ -96,17 +144,7 @@ def validator_for(reference):
         r'[a-z]+\.schema\.json(?:#/\$defs/[A-Za-z0-9]+)?', reference
     ):
         raise ValueError(f'Invalid bundle schema reference: {reference}')
-    entry = {'$schema': DIALECT, '$ref': BASE + reference}
-    if Registry is not None:
-        # Modern jsonschema resolves unevaluatedProperties through referencing,
-        # independently of its deprecated RefResolver. Register complete source
-        # documents so their internal fragments retain the correct base URI.
-        # Registry's default retriever always refuses unknown resources.
-        registry = Registry().with_resources(
-            (uri, Resource.from_contents(schema)) for uri, schema in schemas().items()
-        )
-        return Draft202012Validator(entry, registry=registry)
-    return Draft202012Validator(entry, resolver=LocalResolver.from_schema(entry, store=schemas()))
+    return _cached_validator(reference)
 
 
 def validate_record(reference, record):

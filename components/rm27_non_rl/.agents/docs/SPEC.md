@@ -1,11 +1,161 @@
 # RM27 Non-RL — SPEC
 
+## First physical contact trial: staged scope (user clarification, 2026-11-30)
+
+The next integration deliverable is terminal handover from the actual state
+provided by Onboard, final approach, deceleration/attitude adjustment and
+qualified first contact with the designated underside pad. Onboard owns the
+preceding autonomous flight, visual approach and delivery to the plate region;
+Non-RL must consume its acquired state rather than repeat that navigation task
+or substitute an archived successful start. Entry acceptance is conditioned on
+position, velocity, attitude, body rate, target/frame registration, measurement
+timing/epoch, predecessor reference and available control/actuator history.
+Observed development entry points are not a certified entry region.
+
+For this first physical trial, autonomous separation, uprighting and stable
+recovery are not prerequisite acceptance. The user will arrange personnel and
+tools for post-contact handling; their equipment and practical arrangement have
+not been specified or validated here. Immediate return to manual RC is desired;
+report its actual software, SITL and hardware verification separately. Do not
+add autonomous post-contact protection or exit as a mandatory first-trial feature.
+
+This staged objective does not change historical scorers or the complete-task
+requirements below. Report qualified first contact, subsequent forbidden
+contact, clearance, separation, stable hold and complete-task verdict separately;
+first-contact success never establishes complete-task success. No hardware
+execution, arming, firmware/real-parameter changes or flight is authorized by
+this plan clarification. Major shared-interface or authority changes still
+require a concrete reviewable proposal; existing G0 noncontact authority does
+not permit contact. Prepare reversible software/simulation integration first.
+
+## N1 research scope and acceptance
+
+N1 studies a continuous non-RL Navigation → Handover → Agile Contact →
+Separation → Stable Flight task. Guidance actively brings the aircraft toward
+a feasible entry region while retaining forward motion; the terminal planner
+feeds back required speed, altitude, distance and maneuver time. Neither a fixed
+handover coordinate nor a replayed successful trajectory is the navigation policy.
+Use delivered aircraft/target estimates, body rates, command-derived actuator
+history and their validity to select the handover time and feasible terminal
+state/duration. Distinguish navigation-reachable states, model-feasible states
+and experimentally demonstrated controller capability; no verified reachable set
+or global optimum is claimed.
+
+Early N1 uses the registered green-marker/plate map and synthetic IMU/external
+measurements. The marker guides approach; the finite plate and its registered
+marker-to-plate transform determine contact geometry. This does not establish
+visual tracking, VIO, physical hangar takeoff or real-aircraft capability.
+
+The research milestones have separate acceptance:
+
+- **G0 Scenario Admission:** use the existing shared contracts, schemas and G0
+  receiver registrations. An admitted recorded estimate is a data-interface
+  result; missing calibrated uncertainty, actuator state or authority history
+  stays unavailable. Adjacent samples or shared prefixes remain one source family.
+- **N1-A Continuous Non-contact Handover:** continuous moving guidance,
+  registered Snapshot, reference/authority transfer and physically completed
+  safe non-contact exit. Preserve aircraft, estimator, controller and motor
+  history without reset or runtime truth. Check original command-continuity
+  tolerances, freshness, epoch, parent, expiry and timeout behavior. An offline
+  handshake or recorded safe flight alone does not qualify the integrated loop.
+- **N1-B State-conditioned Planning:** reuse the finite candidate generator,
+  seventh-order references, tracking and motor model. Generate, independently
+  screen and actually adopt candidates as distinct events. A bounded search
+  selects timing, duration and terminal state; adjustments must address a named
+  constraint deficit and show its margin change. Solver success and an early
+  rejection's cheap timing do not qualify the complete 30 ms planning path.
+  For the separately approved N1-B noncontact-prefix experiment, acceptance
+  requires actual adoption of a fully screened terminal's safe prefix from two
+  distinct continuous physical starts, plus an observed adjustment → reduced
+  deficit → adoption chain. A checked brake and ≥1 s hold remain separate exit
+  evidence. The complete prefix and brake must be checked before dispatch;
+  neither a synthetic positive unit test nor truncated contact execution qualifies.
+- **N1-C Native Validation:** requires N1-A/B evidence, declared model/evaluator
+  identities and coverage, then explicit authorization and preregistered native
+  budget. Execute uninterrupted contact, separation and stable hold using the
+  original criteria. Preparing this milestone does not authorize its execution.
+
+The shared [Evaluation contract](../../../../.agents/docs/contracts/EVALUATION.md)
+and [D1–D4 decisions](../../../../.agents/docs/contracts/PHASE3D_DECISIONS.md)
+retain `Q_complete = Q_contact AND Q_clearance AND Q_separation AND Q_stable`,
+with persistent forbidden events and evidence coverage. Existing `joint_success`,
+first-contact qualification and sampled geometry remain their original scoped
+metrics until a lossless, coverage-complete mapping is validated. Surface/axis
+alignment and coverage are optimization goals, not new hard scoring thresholds;
+simultaneous front/rear loading is not required. Do not weaken the existing
+0.95 m/s speed, 5 mm clearance, 8 cm separation or one-second hold criteria;
+apply each at its original configured scope and time window.
+
+Compare frozen fixed-handover capability separately from full navigation trials.
+For the latter, all legal navigation attempts enter the denominator; also report
+acceptance, success conditional on acceptance, rejection, safe exit and failure.
+Split by source family before development/held-out evaluation; exposed cases
+remain development evidence. Independent validation and robustness claims
+require new, unexposed source families, not more frames from the same flight.
+
+## Existing optional planning requirements
+
+
+The identified contact-feedback MINCO family may explicitly select
+`CONTACT_FEEDBACK_PHYSICAL_GATES`. This reports the original +0.010 m/s² /
+0.001 m/s monotonic-forward shape policy separately, while preserving all
+original speed, motor, reference-rate, tracking, finite-geometry, contact and
+adoption gates. Unknown policies/families fail closed; the legacy family and
+its default hard shape policy remain unchanged. Historical failures are not
+requalified. Moving-reference support must include the current blend settling,
+query cadence, handover lead and complete successor blend; mathematical support
+alone never qualifies actual safe exit or contact/recovery.
+
+
+An optional inverse-arrival planner may generate moving guidance requirements
+for speed, altitude, vertical velocity and maneuver duration within registered
+bounds. These are desired states, not synthetic observations. Real adoption
+must retain sensor-derived state, motor history, reference-parent and epoch
+checks, unchanged geometry/contact/dynamics gates and the 30 ms solve deadline.
+Keeping a continuous parent reference does not erase observed tracking error.
+Qualification requires actual physical contact and uninterrupted recovery;
+ideal-reference feasibility, a timely adoption or separation alone is insufficient.
+
+Optional `green_guidance.tracking_feedback` must check measured reference
+position/velocity residuals before terminal search and again at actual adoption.
+Residuals consuming the existing footprint reserve or normal-plane allowance
+defer terminal entry. They do not alter the native scorer and are not calibrated
+estimator confidence. Continued moving guidance must retain dynamics, scene,
+deadline and splice checks. If adjustment cannot remain moving with verified
+clearance, only physically completed braking/hold counts as a safe exit.
+Safe exit without contact is not separation or recovery success.
+
 ## Research contract
+
+For the distant-start experiment, navigation uses a separately registered
+collision-checked corridor. The original terminal/recovery position envelope
+becomes active at terminal adoption or contact, whichever occurs first. Terminal
+candidates must pass that original envelope before adoption. All native contact
+events are recorded throughout navigation as well; navigation contact cannot
+qualify as planned first contact. No stage changes the original speed, motor,
+attitude, forbidden-contact, separation or stable-hold criteria. A simulated
+stop caused by missing plans is a failure, never a safe-exit result.
 
 Implement state-conditioned autonomous handover and continuous controlled
 underside contact, separation and flight recovery without RL. Handover must
 not require one fixed coordinate or fixed activation time. Guidance may brake,
 reposition, approach, adopt a feasible terminal plan, or reject an attempt.
+
+The nominal moving-approach task actively guides toward a region relative to
+the registered green marker and target plate. It must not use archived flight
+points as its runtime guidance policy. Normal approach references retain forward
+velocity; stopping belongs to a verified exit. Terminal-search rejection feeds
+back into guidance, while a brake already adopted for exit must finish rather
+than continuously restarting its stopping clock. Initial straight-flight sensor
+alignment remains explicit; registered marker coordinates are not vision.
+
+Handover time, terminal duration and terminal-state choice are planning decisions
+conditioned on acquired state and actuator history, not a fixed nominal entry
+contract. A fixed-start experiment isolates a mechanism and remains a regression
+control; it must not define the only permissible upstream navigation state.
+The near-contact inspection window and terminal handover are distinct events.
+Contact-feasible, recovery-screened and physically validated full-cycle states
+must be labeled separately; unknown post-contact feasibility is not recovery PASS.
 
 The frozen native simulator scorer remains authoritative: qualified first
 contact, no forbidden contact, physical separation and at least one second of
@@ -26,6 +176,15 @@ carry parent reference, estimator generation and acquisition/validity/apply
 timestamps. Reject stale, superseded or late results. Retain 5 ms control,
 200 ms query period, 30 ms solver deadline and 60 ms application lead. A sampled
 geometry check does not establish continuous swept-volume clearance.
+
+Every moving guidance adoption must support both its current splice and the
+next legally scheduled query, permitted solve window, registered application
+leads and complete successor blend/delay, including active ancestors. Recheck
+this at application; do not extrapolate a short reference or postpone the query
+to hide a missing successor window. While the current splice remains supported,
+evaluate the existing terminal candidates before using a still-valid, checked
+brake when no terminal qualifies. A timely qualified terminal retains priority;
+brake validation alone is not actual braking or a one-second stable hold.
 
 Coordinated braking must preserve terminal position/velocity/acceleration and
 segment derivative continuity while checking height, thrust-aligned attitude,

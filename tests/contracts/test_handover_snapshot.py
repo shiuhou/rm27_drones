@@ -822,34 +822,6 @@ class PX4NativeAdapterTests(unittest.TestCase):
         with self.assertRaisesRegex(Blocked, 'native PX4 state expired'):
             project_px4_decision_values(snapshot, registry, decision=later)
 
-    def test_px4_planning_reference_keeps_plain_ancestry_and_rejects_other_wrappers(self):
-        import numpy as np
-        from rm27_contact_physics.control import Septic
-        from rm27_non_rl.asm2_contact_control import Reference
-        from rm27_non_rl.reference_codec import reference_from_record
-        from rm27_exchange.px4_planning_inputs import _plain_reference_content
-
-        stationary = np.zeros((4, 3))
-        destination = stationary.copy()
-        destination[0, 1] = -.04
-        parent = Reference(Septic(stationary, stationary, 2.), 8.)
-        child = Reference(Septic(stationary, destination, 1.), 8.89,
-                          previous=parent, blend=.1)
-        record = _plain_reference_content(child)
-        self.assertEqual(record['previous']['start_s'], parent.start)
-        restored = reference_from_record(record)
-        self.assertEqual(_plain_reference_content(restored), record)
-        for when in (8.89, 8.94, 9.5, 9.89):
-            np.testing.assert_array_equal(restored.at(when), child.at(when))
-
-        class OtherReference(Reference):
-            pass
-
-        other = OtherReference(parent.trajectory, parent.start)
-        for reference in (other, replace(child, previous=other)):
-            with self.assertRaisesRegex(Blocked, 'ordinary saved Reference'):
-                _plain_reference_content(reference)
-
     def planning_case(self, *, overlap=False, missing_application=False, preceding_actuator=False):
         """Small invented capture; no simulation or flight artifacts are required."""
         from hashlib import sha256
@@ -859,7 +831,7 @@ class PX4NativeAdapterTests(unittest.TestCase):
         from rm27_contact_physics.control import Septic
         from rm27_non_rl import asm2_contact_control
         from rm27_exchange.handover_consumers import project_px4_decision_values
-        from rm27_exchange.px4_planning_inputs import _plain_reference_content as reference_content
+        from rm27_exchange.non_rl_navigation import reference_content
         from runtime_contracts import contract_to_dict
 
         temporary = TemporaryDirectory(); self.addCleanup(temporary.cleanup)

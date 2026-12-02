@@ -21,7 +21,7 @@ if(RM27_MONITOR)
     set(RM27_MONITOR_CONFIGS
         "${RM27_ROOT}/configs/rk3576/monitor.json" "${RM27_ROOT}/configs/rk3576/green.conf")
     set(RM27_MONITOR_PYTHON)
-    foreach(module monitor telemetry vision runtime_contracts runtime_state runtime_interfaces runtime_adapters runtime_events runtime_coordinator)
+    foreach(module monitor telemetry timesync vision runtime_contracts runtime_state runtime_interfaces runtime_adapters runtime_events runtime_coordinator)
         list(APPEND RM27_MONITOR_PYTHON "${RM27_ROOT}/onboard/python/${module}.py")
     endforeach()
     set(RM27_TRACKING_PYTHON)

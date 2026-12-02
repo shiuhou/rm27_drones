@@ -1,12 +1,19 @@
 # RoboMaster rulebook baseline
 
+This file records competition-source terminology and historical scenario
+constraints. The user's 2026-11-12 clarification defines RM27's robotics and
+autonomous-systems research objectives and target/contact terminology in
+[Research positioning](INTEGRATION.md#research-positioning). Read the rulebook
+descriptions below as attributed source material, with project intent stated
+separately in that section.
+
 This project currently uses two local source documents. They remain local raw
 references and are not redistributed by the repository:
 
 | Document | Status | SHA-256 |
 |---|---|---|
-| `references/rules/UTF-8__RoboMaster 2026 机甲大师超级对抗赛比赛规则手册V2.2.0（20260807）.pdf` | RMUC 2026 V2.2.0 rules, 159 pages | `88ae3c7d0bbd7312c8095eff2603910437e292a0b53f46c9378f26144c09a6f5` |
-| `references/rules/RoboMaster 2027 高校系列赛规则变更前瞻手册（20260909）.pdf` | RM2027 preliminary changes, 19 pages; formal rules will supersede it | `1f8fb31f9983bd6854870d038fabe0c67ff7102b7bddf0425dec872948ab1b19` |
+| `data/references/rules/UTF-8__RoboMaster 2026 机甲大师超级对抗赛比赛规则手册V2.2.0（20260807）.pdf` | RMUC 2026 V2.2.0 rules, 159 pages | `88ae3c7d0bbd7312c8095eff2603910437e292a0b53f46c9378f26144c09a6f5` |
+| `data/references/rules/RoboMaster 2027 高校系列赛规则变更前瞻手册（20260909）.pdf` | RM2027 preliminary changes, 19 pages; formal rules will supersede it | `1f8fb31f9983bd6854870d038fabe0c67ff7102b7bddf0425dec872948ab1b19` |
 
 ## Guidance lamp and target
 
@@ -49,16 +56,10 @@ The RM2027 preview changes the intended role: an aerial robot may directly
 strike base or outpost armor and cause projectile damage. It does not yet define
 whether the aircraft is classified as a 42 mm projectile, the minimum impact
 speed, the damage value, the valid contact area, or the referee-system matching
-logic. The working engineering hypothesis is that an impact above 10 m/s may be
-needed for the armor to recognize large-projectile damage. This is a provisional
-research target only; the formal RM2027 rule must define the acceptance gate.
-
-High-speed impact and recovery are consequently one coupled mission problem.
-The aircraft must produce a valid armor event, survive the impulse without an
-unsafe propeller or guard contact, arrest post-impact translation and rotation,
-recover controlled flight, and return to its assigned dock slot. A geometric
-touch or a simulated contact event alone cannot establish this capability. Each
-test must report the pre-impact velocity vector and its armor-normal component.
+logic. The earlier round-trip study considered the 2026 projectile threshold as
+a hypothesis for referee detection. The current research acceptance in
+[INTEGRATION.md](INTEGRATION.md) evaluates visual localization, controlled contact
+at the prescribed attitude, separation and recovery of flight and estimation.
 
 ## RM2027 aerial robot and dock
 
@@ -91,13 +92,9 @@ are not yet established.
 
 ## Development implications
 
-- Prioritize one aircraft completing repeatable full missions under
-  MILESTONES.md before expanding quantity. Retain ten-second hover, armor
-  impact, post-impact stabilization, retreat and dock return as objectives.
-- Keep low-speed contact as an integration test. Develop high-speed impact with
-  a staged speed envelope and measured post-impact recovery, without claiming
-  that 10 m/s is the final RM2027 threshold before the formal rule is published.
-- Treat interception as a later mission, as already planned.
+- Use [MILESTONES.md](MILESTONES.md) for current single-aircraft research acceptance.
+  Evaluate low-speed plate contact and post-contact recovery with separate metrics.
+  Keep referee detection and historical dock-return results separate from that research evidence.
 - Do not use GPS navigation in the intended aircraft stack; M10G-5883 is for its
   compass only. MTF-02P is the confirmed optical-flow/range sensor.
 - Keep rule claims versioned. The 2027 document is a preview with multiple TBD

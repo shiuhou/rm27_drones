@@ -1,15 +1,13 @@
-# 視覺組三倉 main 交付 — 2026-11-26（America/New_York）
+# RK3576 rk1／UART6 飛控接入交接
 
-任務與背景：使用者先要求把綠燈Tracking、OpenVINS/VIO與Onboard交給視覺組協作，現進一步明確指定三個倉庫一起直接推main。Onboard屬shiuhou/rm27_drones；Tracking與VIO保持獨立Git子模組。研究平台是RK3576，本次是原碼／Git發布工作，沒有執行硬體、感測器採集、部署、韌體、參數、SITL、飛行或訓練。
+**2026-12-02 接續：SSH ACCESS BLOCKED；使用者確認 rk1=linaro@10.4.178.206，飛控接 UART6（非 USB）。** 本工作站預設經 Meta，SSH exit 255／對端關閉；`ssh -B wlp5s0` 8 s 逾時，SO_BINDTODEVICE=wlp5s0 的 TCP 8.008 s 逾時。沒有經身份驗證的板端登入，不能判定飛控通訊成功。歷史 `serial-getty@ttyS6` 配置會與 UART6 飛控爭用，當前服務狀態尚未讀取；恢復 SSH 後先唯讀查 `systemctl is-active serial-getty@ttyS6`、串口占用及實際 baud／接線，再決定必要的串口角色切換，不直接啟動 reader。沒有發送飛控指令、修改參數、注入定位、改 DT、重刷或重啟。證據 `artifacts/rk1-access-20261202T065328Z/summary.json` 為本輪工具結果轉錄，非封包擷取。H1 仍 PARTIAL／接入 BLOCKED；後續 Camera＋raw IMU／PC OpenVINS 目標不變。
 
-交付入口：三倉main，父倉docs/VISION_REVIEW.md說明結構、實際資料流、依賴、clone與feature branch／PR操作。父倉onboard/{src,python}為C++ core及Python runtime；components/rm27_tracking_rk3576為detector／tracker、相機取像／錄製／回放；components/rm27_vio為tools/openvins資料接入／離線回放／ROS-free headless原碼／lock／patch。配置在configs/rk3576，建置工具在deploy/rk3576，系統測試在tests/onboard。
+本輪沿用 onboard/.agents/plans/plan_sensor_pipeline_01.md 的 §0，不新增計畫。RM27 是 UAV 視覺與自主系統研究，當前第一交付仍為來源／時間／標定可追溯的 Camera＋raw IMU 記錄，以及 PC 離線 OpenVINS 診斷。順序保持系統→相機→IMU→時間→標定→PC 離線→快慢比較→RK3576 replay/live→並行及共同座標→另定 PX4 融合／受控飛行；接上飛控不代表授權融合或飛行。
 
-版本與Git處理：Tracking main為8ac514ff27156c75bca974ec821d2de1559b3a36，保留舊main1e59b363與reviewa373bde祖先；只新增README／ROADMAP主線指引。VIO main為d78e3abbd4def68b501632778c6c666e95398a9b，merge父節點為review52d6167與舊mainacec9d1。35處重疊保留review實作，經獨立核對未發現遺漏的main-only OpenVINS修正；review原有code／patch／lock／config位元組未變，另保留45項舊main歷史內容及M3C歷史／Schur暫停／舊native patch不可混用說明。父倉本提交承接reviewc683fa2並merge舊main21f0d40（沒有程式內容衝突），釘選上述兩子SHA，更新.gitmodules branch為main及導讀／README／report。父倉精確SHA由本檔所在Git commit識別；本機發布收據保存遠端核對的完整SHA。三倉都使用正常push，沒有force push；三個codex/vision-team-review分支保留原快照。隔離工作區操作，原dirty研究工作區HEAD／index與無關WIP保留。
+繼承證據：V0 載板 Debian 12 ARM64、kernel 6.1.141，AIC8800D80 SDIO Wi-Fi／SSH／單次重啟自動連線歷史 PASS；UART6 曾配置 115200 8N1 getty，UART0／1500000 為原開發板 DEBUG。這些不是本輪重驗，UART6 的登入 baud 也不證明飛控 baud。來源 docs/notes/rk3576_carrier_wifi.md、deploy/rk3576/carrier_v0/README.md 及 artifacts/rk3576-usb-access/。Type-C 交硬體組改版。
 
-本輪直接驗證：Tracking host unittest62PASS。VIO portable主套件335PASS／10rosbag2_py依賴SKIP；歷史模組host／mock59PASS；state／MAVLink／scope151PASS，共545PASS／10SKIP。父倉Onboard／portable契約331PASS、938個subtest PASS、4個未打包原錄製SKIP；source exporter檢查3PASS。父倉首次執行另有2個native detector依賴SKIP，指定前次已建置且來源未變的binary後該2項重跑PASS。測試數與subtest分開記錄；沒有新跑native OpenVINS或Schur估測器。
+本輪實際動作：核對本機狀態、既有計畫、三種指定 IP 的有界連線與本機路由；保留 StrictHostKeyChecking=yes／既有 HostKeyAlias，沒有登入板端。主機 wlp5s0 是 10.4.135.84/22，預設到目標走 Meta 198.18.0.2。失敗無法區分 rk1 在線狀態、網路隔離或其他連通問題；不將 Meta 認定唯一根因。已確認 IP 無需再要求使用者重報。
 
-繼承證據：先前review發布曾完成native detector／Onboard P0 build、CTest13＋1、RGB protocol9、comparison9、Runtime install／doctor、Git來源匯出／完整性與無Git P0建置；曾從GitHub乾淨clone並初始化兩個子模組。這些是前次證據，不冒充本輪全數重跑。早前435檔source-only包仍保留原hash，是獨立準備快照，不等於現在main樹。
+紀錄時 root HEAD 039170c3ec858fea7532e97ca70ae6dfa510d4af；本次沒有 commit／push，既有 dirty 工作及其他任務提交保留。僅更新原計畫、筆記、ROADMAP、report 與本固定 export，保存有界診斷摘要。文件差異及摘要檢查，不跑飛行或算法測試。
 
-未驗證能力與限制：真實camera／IMU組合、可信曝光／採樣時間與clock mapping、匹配校準、板端live VIO與熱穩態、共同body frame、PX4融合與飛行仍待驗證。vio_from_native_pose保留native位置／時間但姿態／frame映射尚未資格化，仍INVALID，不能只改validity接飛控。M3C／MaixCAM2／MaixCDK／AXMODEL為歷史，SchurVINS維持USER_PAUSED；保存來源不是恢復研究。Tracking第三方redistribution terms仍未知，保留來源及notice，不新增授權。raw資料、SDK／模型、native upstream／binary、環境需另行取得，不作新增Git交付。
-
-權限與下一步：三倉main推送與Write協作者邀請已獲使用者授權。尚未提供同學GitHub帳號，所以沒有建立邀請；收到帳號後可直接對三倉邀請Write並核對pending／accepted，不需重問權限。不得索取密碼或token。團隊clone父倉main，只初始化兩個視覺submodule；各owning repo開feature branch並向main提PR，父倉另更新子版本。Git發布不授權硬體、控制輸出、飛行或Schur重啟。總覽report.md同步；唯一活動進度仍在原整合工作區.agents/plans/PLAN.md§0，本輪收據為.agents/runs/vision_delivery/main-publication.json。
+剩餘限制：飛控型號／協定／baud／當前 getty 占用及資料輸出都尚未實讀。OS04A10、原理圖 ICM-45686 實裝／raw producer、曝光與採樣時間、clock mapping、標定和真資料 VIO 仍未資格化。不以飛控遙測冒充獨立 raw IMU，不以 host receipt 或影片 FPS 冒充採樣／曝光。下一個有判別力輸入是可用的網路接入路徑；登入後先查 ttyS6 角色及占用，避免兩個程序爭用。

@@ -1,4 +1,8 @@
-# RK3576 P0 部署
+# RK3576 P0／P1 部署
+
+YR7635／自製 V0 載板的系統接入與 AIC SDIO Wi-Fi 配置，先看
+[新板重做手冊](carrier_v0/README.md)。這是 BSP／硬體準備，與下列 Onboard
+應用程式部署分開；現階段使用 SSH，Type-C 由硬體組改版。
 
 ## 在 PC 建置與 staging
 

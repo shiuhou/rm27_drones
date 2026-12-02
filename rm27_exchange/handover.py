@@ -37,7 +37,10 @@ def _validated_structure(reference, canonical_record):
     identity. Failures are not cached. Admission, freshness, provenance and
     protocol decisions remain uncached and execute on every delivery.
     """
-    _schema_validate(reference, loads_json(canonical_record))
+    # This private cache receives encode(record), which already rejects
+    # non-finite/non-JSON values and cannot emit duplicate object members.
+    # External JSON still passes through the strict decoder.
+    _schema_validate(reference, json.loads(canonical_record))
 
 
 def validate_record(reference, record):
@@ -82,10 +85,7 @@ def digest(value):
 def _record(wrapper, allowed):
     _keys(wrapper, ('schema', 'record'))
     _require(wrapper['schema'] in allowed, 'unsupported payload schema')
-    try:
-        validate_record(wrapper['schema'], wrapper['record'])
-    except ValueError as exc:
-        raise Blocked(f'invalid contract record: {exc}') from exc
+    validate_record(wrapper['schema'], wrapper['record'])
     return wrapper['record']
 
 
@@ -650,7 +650,8 @@ class HandoverProtocol:
         self._reference(request['reference'], request['snapshot'], successor, effective, now_s)
         self.request_ids.add(request_id)
         self.sequences[key] = sm['sequence']
-        self.pending = {'request': deepcopy(request), 'reference': deepcopy(request['reference']),
+        owned_request = deepcopy(request)
+        self.pending = {'request': owned_request, 'reference': owned_request['reference'],
                         'successor': deepcopy(successor), 'effective': effective,
                         'decision': None, 'acked': False}
         return {'status': 'REQUEST', 'request_id': request_id, 'authority': deepcopy(self.active)}
@@ -718,7 +719,8 @@ class HandoverProtocol:
         _require(record['reference_id'] == self.parent_reference_id
                  and record['source_state_id'] == state['metadata']['record_id'], 'command parent identity mismatch')
         _require(record['frames'] == state['frames'], 'command frame mismatch')
-        expected, observed = deepcopy(self.accepted_reference), deepcopy(record)
+        expected, observed = (dict(value, metadata=dict(value['metadata']))
+                              for value in (self.accepted_reference, record))
         # A repeated delivery may have a new transport record/sequence, but a
         # reference ID cannot silently acquire different geometry or motion.
         for value in (expected, observed):
@@ -757,7 +759,7 @@ def main():
             operation = message['operation']
             now = message.get('now_s')
             if operation in {'read', 'inspect', 'native-read'}:
-                snapshot = decode_snapshot(encode(message['snapshot']))
+                snapshot = validate_snapshot(deepcopy(message['snapshot']))
                 if operation == 'native-read':
                     from .handover_consumers import project_native
                     result = project_native(snapshot, registry, args.consumer, now)

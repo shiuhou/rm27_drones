@@ -22,6 +22,14 @@ INTERPRETERS = {
 }
 
 
+def interpreter_for(consumer):
+    """Return configured Python executable for `consumer`, allowing env override."""
+    override = os.environ.get(f'RM27_{consumer.upper()}_PYTHON')
+    if override:
+        return Path(override)
+    return INTERPRETERS[consumer]
+
+
 def _type_identity(cls):
     path = Path(inspect.getfile(cls)).resolve()
     return {'type': f'{cls.__module__}.{cls.__qualname__}', 'path': str(path),
@@ -218,7 +226,7 @@ def project_native(snapshot, registry, consumer, now_s):
                                if registry.mode == 'RECORDED_SIM_ESTIMATED'
                                else 'G0_OFFLINE_SYNTHETIC_RECONSTRUCTION')
     clock, frame = registry.clock, registry.frame
-    python = INTERPRETERS[consumer]
+    python = interpreter_for(consumer)
     if not python.is_file():
         raise Blocked(f'{consumer} native interpreter unavailable: {python}')
     environment = {key: value for key, value in os.environ.items()

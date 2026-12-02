@@ -14,6 +14,22 @@ LEGACY_FORWARD_POLICY = 'LEGACY_MONOTONIC_FORWARD'
 CONTACT_FEEDBACK_FORWARD_POLICY = 'CONTACT_FEEDBACK_PHYSICAL_GATES'
 MINCO_GENERATOR = 'DYNAMIC_PARENT_C3_MINIMUM_SNAP'
 MINCO_CONSTRUCTION = 'NORMALIZED_TWO_PIECE_MINIMUM_SNAP_LINEAR_SYSTEM'
+C5_GENERATOR = 'DYNAMIC_PARENT_C5_TERMINAL'
+C5_CONSTRUCTIONS = frozenset((
+    'THREE_SEPTIC_C5_ENDPOINT_LINEAR_SYSTEM',
+    'FOUR_SEPTIC_C5_TWO_SAVED_WAYPOINTS',
+    'FOUR_SEPTIC_C5_CONSTRAINED_SHAPE',
+    'LOCAL_C5_COLLARS_OF_SAVED_C4',
+    'LOCAL_C5_COLLARS_OF_FRESH_QUERY_C4',
+))
+
+
+def is_contact_feedback_family(generator, construction):
+    """Return whether ``(generator, construction)`` is an explicitly opted-in family."""
+    return (
+        (generator == MINCO_GENERATOR and construction == MINCO_CONSTRUCTION)
+        or (generator == C5_GENERATOR and construction in C5_CONSTRUCTIONS)
+    )
 
 
 def forward_policy(reference, velocity, acceleration, config):
@@ -48,8 +64,7 @@ def forward_policy(reference, velocity, acceleration, config):
     if requested == CONTACT_FEEDBACK_FORWARD_POLICY:
         if feedback.get('enabled') is not True:
             return reject('FORWARD_POLICY_CONTACT_FEEDBACK_DISABLED')
-        if (receipt.get('generator') != MINCO_GENERATOR
-                or receipt.get('construction') != MINCO_CONSTRUCTION):
+        if not is_contact_feedback_family(receipt.get('generator'), receipt.get('construction')):
             return reject('FORWARD_POLICY_FAMILY_MISMATCH')
     result['applied_policy'] = requested
 
@@ -77,7 +92,11 @@ def forward_policy(reference, velocity, acceleration, config):
         legacy_failure=None if legacy_pass else 'FORWARD_REACCELERATION')
     if requested == LEGACY_FORWARD_POLICY and not legacy_pass:
         return reject('FORWARD_REACCELERATION')
-    result.update(passed=True, policy_reason=(
-        'VERIFIED_MINCO_LEGACY_SHAPE_REPORTED_ONLY' if requested == CONTACT_FEEDBACK_FORWARD_POLICY
-        else 'LEGACY_FORWARD_SHAPE_PASS'))
+    if requested == CONTACT_FEEDBACK_FORWARD_POLICY:
+        policy_reason = ('VERIFIED_C5_LEGACY_SHAPE_REPORTED_ONLY'
+                         if receipt.get('generator') == C5_GENERATOR
+                         else 'VERIFIED_MINCO_LEGACY_SHAPE_REPORTED_ONLY')
+    else:
+        policy_reason = 'LEGACY_FORWARD_SHAPE_PASS'
+    result.update(passed=True, policy_reason=policy_reason)
     return result

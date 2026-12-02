@@ -1,5 +1,10 @@
 # VSL-1 gate review — `0921.mp4`
 
+> **歷史資料（2026-11-23）**：本文件保留原 M3C／MaixCAM2／OS04A10 實驗的程序、結果與未決項。
+> 其中平台命令及「目前／下一步」屬當時語境，不作現行 RK3576 開發、部署或等待依賴。
+> 原始結果與重現路徑保留；分類見[歷史索引](../../../../docs/LEGACY_COMPONENTS.md)，
+> 現行視覺見 [RK3576 Tracking](../../../../components/rm27_tracking_rk3576/README.md)。
+
 ## Decision
 
 | Track | Classification | Evidence |

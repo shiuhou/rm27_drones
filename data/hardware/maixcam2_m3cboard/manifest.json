@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "collection": "maixcam2_m3cboard",
+  "catalog_date": "2026-11-03",
+  "source": {
+    "kind": "USER_SUPPLIED_DIRECTORY",
+    "original_path": "/home/shiuhou/Projects/Maixcam2_m3cboard",
+    "original_path_preserved_as": "relative symlink to raw",
+    "original_bytes_modified": false
+  },
+  "payload_root": "raw",
+  "file_count": 11,
+  "total_bytes": 207345690,
+  "classification_basis": "Filenames only; contents and installed-board correspondence not audited.",
+  "qualification": "REFERENCE_FILES_ONLY_NOT_INSTALLED_HARDWARE_VERIFICATION",
+  "files": [
+    {
+      "path": "3D_M3C_378C_2025-09-16/3D_M3C_378C_2025-09-16.DXF",
+      "size_bytes": 3033348,
+      "sha256": "e99ad5c5808a78f28eebe10e8e7b7ff86ee1f5e6649d14ae8771022c39cc818b"
+    },
+    {
+      "path": "3D_M3C_378C_2025-09-16/3D_M3C_378C_2025-09-16.step",
+      "size_bytes": 26007107,
+      "sha256": "c88dd6eb4c33e325e92498cb31a5d01593a0443826db9a1cd2c10fd05950057b"
+    },
+    {
+      "path": "3D_MaixCAM2_2025-11-24/MaixCAM2_3.0.step",
+      "size_bytes": 56305665,
+      "sha256": "cc9149d3dc8f07e251276ecf51ef8121c129051dcfc557045478729745a820f2"
+    },
+    {
+      "path": "3D_MaixCam2_379C_2025-09-16/3D_MaixCam2_379C_2025-09-16.DXF",
+      "size_bytes": 6442464,
+      "sha256": "97f0608ba1338ce218093271ba73a130ceb3e90bfde757b9fc6857eecf1a5a75"
+    },
+    {
+      "path": "3D_MaixCam2_379C_2025-09-16/3D_MaixCam2_379C_2025-09-16.SLDASM",
+      "size_bytes": 35433950,
+      "sha256": "060c6ab631d1573a49cd0aa8380f7e0b6c1b78bea6dd5b52c34c6757937702d4"
+    },
+    {
+      "path": "3D_MaixCam2_379C_2025-09-16/3D_MaixCam2_379C_2025-09-16.SLDDRW",
+      "size_bytes": 7894575,
+      "sha256": "fa2346e024c342c5eeee0ee05b6a257c5f7b898d40896099022d19da98350f6e"
+    },
+    {
+      "path": "3D_MaixCam2_379C_2025-09-16/3D_MaixCam2_379C_2025-09-16.step",
+      "size_bytes": 65800172,
+      "sha256": "0e8eecabbf3e7c22ca14ea6921cd59336770238e705e1bb3b55f82ac3ea771a6"
+    },
+    {
+      "path": "BL-M8800DS2.pdf",
+      "size_bytes": 1409265,
+      "sha256": "0ce7de48e7e1b226d18c903cde342a29aaa9151f1297bd0ad89e0f4e41671500"
+    },
+    {
+      "path": "SCH_M3C_378C.pdf",
+      "size_bytes": 1811305,
+      "sha256": "9403bdbd7130fa28ca8b39ff6e14844465d029b625710b9c9231ac91fd79f33d"
+    },
+    {
+      "path": "SCH_MaixCam2_379C.pdf",
+      "size_bytes": 1827975,
+      "sha256": "b1a04ea929e1880eec5ecb6ee35064ca4b6cd53cb9785f046efcfbef4961a625"
+    },
+    {
+      "path": "ICM-42688-P/ICM-42688-P_DS-000347_Rev1.2.pdf",
+      "size_bytes": 1379864,
+      "sha256": "4d7c04e3e86f37defe27c20a82b9fcd9d4ddbd3b9d68a525c2d49595d52cf97a",
+      "source": {
+        "kind": "USER_SUPPLIED_ATTACHMENT",
+        "original_filename": "C1850418_姿态传感器-陀螺仪_ICM-42688-P_规格书_WJ56255.PDF",
+        "received_date": "2026-11-03"
+      },
+      "document": {
+        "number": "DS-000347",
+        "revision": "1.2",
+        "revision_date": "2020-04-19",
+        "pages": 109,
+        "qualification": "CHIP_DATASHEET_NOT_CARRIER_WIRING"
+      }
+    }
+  ]
+}

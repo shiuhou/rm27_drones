@@ -11,10 +11,11 @@ and its independent components.
 | RL | [rl/README.md](rl/README.md) | `components/rm27_RL/` plus root integration adapters |
 | PX4 | [px4/README.md](px4/README.md) | `components/rm27_drone_px4/` plus root `rm27/autopilot/` integration |
 | VIO | [vio/README.md](vio/README.md) | `components/rm27_vio/`, `components/rm27_slam/` and root perception interfaces |
-| Tracking | [tracking/README.md](tracking/README.md) | Tracking vision submodule plus root target/guidance experiments |
+| Tracking | [tracking/README.md](tracking/README.md) | `components/rm27_tracking_rk3576/`, Onboard and root target/guidance adapters |
 
-Use the baseline README to decide where to begin work. Use `rm27/` for shared
-integration, `components/` for independently versioned repositories,
+Use the baseline README to decide where to begin work. Use `rm27_exchange/` and root adapters for shared
+integration, `onboard/` for board runtime, `components/` for component algorithms
+(including parent-owned Non-RL) and independently versioned repositories,
 `configs/` for reviewed configuration, `tests/` for root checks and
 `artifacts/` for ignored generated evidence. A baseline entry does not imply
 that its files should be moved into `baselines/`.

@@ -1,41 +1,27 @@
-# Unified RM27 migration plan
+# RM27 migration boundaries
 
-`rm27/` is the only root runtime package. The new subpackages define the final
-product boundaries:
+This document records the repository organization after the local Sim/Non-RL
+separation. The earlier root-only migration plan is historical; it does not
+require moving component algorithms or board runtime back into `rm27/`.
+Current ownership is maintained in [REPOSITORY_MAP](REPOSITORY_MAP.md) and
+[DESIGN](../.agents/docs/DESIGN.md).
 
-```text
-rm27/
-├── integration/  scene, dock, base and mission composition
-├── simulation/   MuJoCo plant, rendering and replay
-├── autopilot/    ArduPilot/SITL adapters and launch contracts
-│                 vendor checkout and frozen baselines stay below this boundary
-├── perception/   camera, calibration, SLAM, recognition and ExternalNav adapters
-└── experiments/  repeatable route, calibration, contact and log tools
-```
+- `components/rm27_sim/`: shared physics, scene/asset composition, sensors and replay.
+- `components/rm27_non_rl/` and `components/rm27_RL/`: their own planning/control and policy algorithms.
+- `rm27_exchange/`: shared contract adaptation, offline conformance and handover integration.
+- `onboard/` and the VIO/SLAM/Tracking/PX4 components: board runtime and their respective interfaces.
+- `rm27/`: root integrations, retained experiments and compatibility entry points.
 
-The first migrated modules are now called through their final paths. No legacy
-compatibility modules are retained after a migration is verified.
+The old `components/rm_uav_mujoco` symlink and delegated root imports remain
+for actual callers, historical evidence and frozen source locks. They are not
+second implementations. Remove a compatibility path only after its callers
+and reproduction dependencies have been explicitly retired and verified.
 
-## Completed first slices
+Any future migration must preserve source identity, imports, configuration
+paths, external asset provisioning and relevant regression behavior. Raw CAD
+stays under `data/references/cad_raw/`, logs under `data/flight_logs/data/`, and
+retired workspaces under `/home/shiuhou/Projects/archive/`. No move or new
+migration task is authorized by this document.
 
-Route analysis and scene/asset integration now live under `experiments/` and
-`integration/`. Tests and the root CLI use those final paths directly.
-
-## Migration order
-
-1. Move one root module at a time into its final namespace and update all
-   imports, commands and tests before running the root test suite.
-2. Migrate only code from the former M600 lab that is used by the current
-   scene, SITL bridge or camera contract; record its source commit and verify
-   the final `rm27/` path.
-3. Review the former PX4/RM27 lab against current frames, vehicle models and
-   controller assumptions. Migrate reusable code selectively; keep obsolete
-   experiments in the external `../rm27_drones_legacy/` archive.
-4. Keep raw CAD under `references/cad_raw/` and logs under `flight_logs/data/`;
-   the old lab workspace names must not return as runtime paths.
-
-No G1 result, PX4 result, camera result or old scene revision becomes evidence
-for the current vehicle merely because its code was moved.
-
-Source commits and the rule for importing independent history are recorded in
-[`MIGRATION_PROVENANCE.md`](MIGRATION_PROVENANCE.md).
+Source commits are recorded in [MIGRATION_PROVENANCE](MIGRATION_PROVENANCE.md).
+A code move cannot transfer a G1, PX4, camera or old-scene result to another model.
