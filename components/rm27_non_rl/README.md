@@ -1,5 +1,10 @@
 # RM27 Non-RL
 
+## 與 Onboard 協作
+
+先看 [Onboard ↔ Non-RL 協作入口](../../docs/INTEGRATION.md#onboard-non-rl-cooperation)，包含雙向閱讀路徑、現有 adapter／tracker 調用、測試入口與證據界線。
+Onboard 已統一 hover／forward／roundtrip／green_standoff 的位置動作；這不等於接入 Non-RL 控制器。O13 等接觸前追蹤候選仍按本元件的驗證與預設啟用狀態判定。
+
 Traditional model-based planning, guidance, state estimation and recovery for
 RM27. ASM2 names identify the aircraft and existing experiments; the research
 line is **RM27 Non-RL**.

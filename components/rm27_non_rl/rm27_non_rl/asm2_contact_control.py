@@ -692,11 +692,74 @@ class ApproachTracker:
         self.motor_horizon = 3. * self.dt
         self.inverse_horizon_weight = 1. / -np.expm1(-self.motor_horizon / tau)
         self.expected_activation = np.asarray(metadata['hover_motor_thrust_N']).copy()
+        # This is an isolated research seam for free-flight tracking.  It is
+        # deliberately absent unless a caller opts in; continuation/recovery
+        # has its own explicit force-bias path and does not use this state.
+        settings = config.get('free_flight_tracking_feedback')
+        self.free_flight_feedback = None
+        self.free_flight_feedback_state = None
+        self.free_flight_feedback_bias_m_s2 = np.zeros(3)
+        if settings is not None:
+            if not isinstance(settings, dict):
+                raise ValueError('INVALID_FREE_FLIGHT_TRACKING_FEEDBACK')
+            required = ('gain_per_s3', 'limit_m_s2', 'max_gap_s')
+            if any(key not in settings for key in required):
+                raise ValueError('INCOMPLETE_FREE_FLIGHT_TRACKING_FEEDBACK')
+            values = np.asarray([settings[key] for key in required], dtype=float)
+            if (not np.isfinite(values).all() or np.any(values <= 0.)
+                    or values[2] < self.dt):
+                raise ValueError('INVALID_FREE_FLIGHT_TRACKING_FEEDBACK')
+            self.free_flight_feedback = dict(
+                gain_per_s3=float(values[0]), limit_m_s2=float(values[1]),
+                max_gap_s=float(values[2]))
 
     def activation_at(self, lead, held_command):
         """Forecast from command history, using the command held at request time."""
         decay = self.activation_decay ** (lead / self.dt)
         return decay*self.expected_activation + (1.-decay)*held_command
+
+    def reset_free_flight_feedback(self):
+        """Clear the opt-in translation-error accumulator at a phase handoff."""
+        self.free_flight_feedback_state = None
+        self.free_flight_feedback_bias_m_s2[:] = 0.
+
+    def free_flight_tracking_bias(self, state, reference, now):
+        """Return a bounded causal horizontal correction for free-flight tracking.
+
+        The correction integrates the same estimate/reference position error
+        already consumed by the command method. It is intentionally a separate
+        opt-in seam: absent free_flight_tracking_feedback this returns
+        None and leaves the historical command path bit-for-bit unchanged.
+        Source-clock gaps fail closed instead of silently integrating across a
+        stale handoff. The bias is acceleration in the world frame and is
+        applied before the original force caps by the command method.
+        """
+        if self.free_flight_feedback is None:
+            return None
+        if not np.isfinite(now) or now < state.timestamp - 1e-9:
+            raise ValueError('FREE_FLIGHT_TRACKING_TIME_ORDER')
+        position, _, _, _ = reference.at(now)
+        error = np.asarray(position, dtype=float) - np.asarray(state.position, dtype=float)
+        if error.shape != (3,) or not np.isfinite(error).all():
+            raise ValueError('INVALID_FREE_FLIGHT_TRACKING_RESIDUAL')
+        previous = self.free_flight_feedback_state
+        if previous is None:
+            self.free_flight_feedback_state = dict(time_s=float(now), error=error.copy())
+            return self.free_flight_feedback_bias_m_s2.copy()
+        dt = float(now - previous['time_s'])
+        if dt <= 0.:
+            raise ValueError('FREE_FLIGHT_TRACKING_TIME_ORDER')
+        if dt > self.free_flight_feedback['max_gap_s'] + 1e-9:
+            raise ValueError('FREE_FLIGHT_TRACKING_SOURCE_GAP')
+        bias = self.free_flight_feedback_bias_m_s2.copy()
+        gain = self.free_flight_feedback['gain_per_s3']
+        bias[:2] += .5 * gain * dt * (previous['error'][:2] + error[:2])
+        limit = self.free_flight_feedback['limit_m_s2']
+        bias[:2] = np.clip(bias[:2], -limit, limit)
+        bias[2] = 0.
+        self.free_flight_feedback_bias_m_s2 = bias
+        self.free_flight_feedback_state = dict(time_s=float(now), error=error.copy())
+        return bias.copy()
 
     def reference_demand(self, times, force, rotation, rate, state, activation, *, diagnostic=None):
         """Bound original angular/motor demand; optionally explain its rejection.
@@ -920,7 +983,10 @@ def clearance_limited_recovery(state, center, normal, geometry, elapsed, initial
     maximum = min(1., previous_weight+dt/.065)
     selected, selected_gap = 0., None
     desired = release
-    for weight in np.linspace(maximum, 0., 11):
+    # No rotation candidate can pass while moving toward the plate. Avoid
+    # computing eleven swept arcs whose results would all be discarded.
+    weights = () if state.velocity@normal < 0. else np.linspace(maximum, 0., 11)
+    for weight in weights:
         candidate = tuple(a+weight*(b-a) for a, b in zip(release, recovery))
         destination = oriented_frame(_requested_force(state, candidate), [1., 0., 0.])
         gap = leveling_clearance(state, center, normal, geometry, destination)

@@ -57,6 +57,8 @@ def simulate(model, metadata, mapping, config, case, method, output, scene_hash,
     trial_model.actuator_dynprm[plant.motors, 0] *= plant.tau_scale
     mujoco.mj_setConst(trial_model, plant.data)
     scorer = ContactScorer(plant, mapping, metadata, config)
+    if scorer.policy.outcome_based:
+        raise ValueError('CONTACT_OUTCOME_PROFILE_REQUIRES_INTEGRATED_EPISODE_SCORING')
     target = TargetState(scorer.center, scorer.normal, np.zeros((3, 3)), 0.)
     start_p, start_v = nominal_start(target, config)
     start_p += case.get('position_offset_m', [0., 0., 0.])

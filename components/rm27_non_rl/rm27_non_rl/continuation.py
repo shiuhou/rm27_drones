@@ -14,6 +14,24 @@ from rm27_non_rl.asm2_guidance import adjustment_feasible, continuous
 from rm27_non_rl.asm2_sensor_estimator import time_ns
 
 
+def continuation_support_lead(now, reference_end, raw_lead, *, completed,
+                              epsilon=1.e-9):
+    """Return the finite support lead required by the active continuation.
+
+    The default policy remains fail-closed: an incomplete continuation asks
+    for its full projected lead.  An explicitly completed continuation may
+    cap that lead at the finite reference endpoint, which is safe only while
+    the current command time has not passed the endpoint.  This helper does
+    not authorize a command or extrapolate a reference.
+    """
+    values = np.asarray([now, reference_end, raw_lead, epsilon], dtype=float)
+    if (not np.isfinite(values).all() or raw_lead < 0. or epsilon < 0.):
+        raise ValueError('INVALID_CONTINUATION_SUPPORT_BOUNDARY')
+    if completed and now <= reference_end + epsilon:
+        return min(raw_lead, max(0., reference_end-now))
+    return raw_lead
+
+
 class PostRecoveryContinuation:
     def __init__(self, config):
         self.config = config
@@ -23,6 +41,9 @@ class PostRecoveryContinuation:
         self.hold = float(settings['hold_s'])
         self.settling = float(settings['settling_s'])
         self.tolerance = float(settings['target_tolerance_m'])
+        self.completed_endpoint_hold = settings.get('completed_endpoint_hold', False)
+        if not isinstance(self.completed_endpoint_hold, bool):
+            raise ValueError('INVALID_COMPLETED_ENDPOINT_HOLD_POLICY')
         if (not np.isfinite([self.displacement, self.duration, self.hold, self.settling, self.tolerance]).all()
                 or self.duration <= 0. or self.hold < config['recovery_hold_s']
                 or self.settling < 0. or self.tolerance <= 0.):
@@ -49,6 +70,14 @@ class PostRecoveryContinuation:
         self.completed = False
         self.events = []
         self.diagnostic = dict(status='WAIT_ESTIMATED_HOLD')
+
+    def support_lead(self, now):
+        """Compute the support lead for the current finite continuation."""
+        if self.reference is None:
+            raise RuntimeError('CONTINUATION_REFERENCE_UNAVAILABLE')
+        return continuation_support_lead(
+            now, self.reference.end, self.config['control_dt_s'],
+            completed=self.completed_endpoint_hold and self.completed)
 
     def tracking_gains(self, now):
         """Keep the inherited command at adoption; smoothly strengthen feedback."""
@@ -153,7 +182,10 @@ class PostRecoveryContinuation:
                                epoch=epoch, ready_since_s=self.ready_since)
         if active:
             self.diagnostic['tracking_gains'] = list(self.tracking_gains(now))
-            if now+self.config['control_dt_s'] > self.reference.end+1e-9:
+            # Preserve the legacy error ordering and fail-closed behavior when
+            # the endpoint-cap candidate is disabled.
+            if (not self.completed_endpoint_hold
+                    and now+self.config['control_dt_s'] > self.reference.end+1e-9):
                 raise RuntimeError('CONTINUATION_REFERENCE_DOMAIN_EXPIRED')
             if not evidence['checks']['estimate']:
                 raise RuntimeError('CONTINUATION_ESTIMATE_UNAVAILABLE')
@@ -163,7 +195,12 @@ class PostRecoveryContinuation:
             final = finished_motion and eligible and tracking <= self.tolerance
             self.final_since = (now if self.final_since is None else self.final_since) if final else None
             self.completed = self.final_since is not None and now-self.final_since >= self.hold-1e-9
-            self.diagnostic.update(final_since_s=self.final_since, completed=self.completed)
+            support_lead = self.support_lead(now)
+            self.diagnostic.update(final_since_s=self.final_since, completed=self.completed,
+                                  support_lead_s=support_lead,
+                                  completed_endpoint_hold=self.completed_endpoint_hold)
+            if now+support_lead > self.reference.end+1e-9:
+                raise RuntimeError('CONTINUATION_REFERENCE_DOMAIN_EXPIRED')
             return self.reference
         if self.pending is not None:
             if now < self.pending.start-1e-9:

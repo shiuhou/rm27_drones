@@ -236,6 +236,39 @@ def test_independent_screen_empty_and_full_near_support_preserve_other_checks(mo
         assert result['maximum_contact_attitude_error_deg'] is None
 
 
+@pytest.mark.parametrize('ending', [1., .8])
+def test_plane_crossing_rebrackets_scalar_roundoff_without_accepting_a_miss(monkeypatch, ending):
+    class GridBoundary(AnalyticReference):
+        def samples(self, times):
+            values = super().samples(times)
+            boundary = np.asarray(times) == .8
+            values[0, boundary, 2] = np.nextafter(1.02, -np.inf)
+            return values
+
+        def at(self, now):
+            values = AnalyticReference.samples(self, [now])[:, 0]
+            values[0, 2] += 4*np.finfo(float).eps
+            return values
+
+    reference = GridBoundary(end=ending, acceleration=0.)
+    observation = SimpleNamespace(vehicle=SimpleNamespace(source='SENSOR_ESTIMATE'),
+        target=SimpleNamespace(position=np.array([.08, 0., 1.]), normal=np.array([0., 0., 1.])))
+    geometry = SimpleNamespace(pads=np.array([[0., 0., -.02]]),
+        airframe=np.array([[0., 0., 0.]]), halfwidth=np.array([.5, .5]))
+    tracker = SimpleNamespace(dt=.005, reference_demand=lambda *args: dict(nominal=True))
+    monkeypatch.setattr(terminal_selection, 'footprint_reserve', lambda *args: dict(accepted=True))
+    assert reference.samples([.8])[0, 0, 2]-1.-.02 < 0.
+    assert reference.at(.8)[0, 2]-1.-.02 > 0.
+    result = terminal_selection.sampled_screen(reference, observation, geometry, tracker,
+        configuration(opted_in=True), np.ones(4), dt=.005)
+    if ending > .8:
+        assert result['status'] == 'SAMPLED_PASS'
+        assert result['plane_crossing_s'] == pytest.approx(.8, abs=1e-12)
+    else:
+        assert result['status'] == 'FAIL'
+        assert result['failures'] == ['NO_SCALAR_PLANE_CROSSING']
+
+
 def test_legacy_search_still_ranks_all_qualified_candidates(monkeypatch):
     """First-qualified stopping belongs only to the opted-in feedback family."""
     from dataclasses import replace

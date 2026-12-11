@@ -96,6 +96,12 @@ def approach_reference(observation, tracker, config, marker, previous=None, *, k
 class GreenGuidance:
     def __init__(self, config, clearance, marker, *, handover_gate=None):
         self.config, self.clearance, self.marker = config, clearance, np.asarray(marker, dtype=float)
+        # State-conditioned planning has a separate strict-clearance role for
+        # navigation-prefix/brake checks.  Keep the default contract explicit:
+        # integrated runs use the same receiver-owned scene query unless a
+        # caller deliberately installs a stricter checker for a research
+        # branch.  Tests and private experiments may still replace this field.
+        self.strict_clearance = clearance
         self.handover_gate = handover_gate
         self.current = self.pending = self.started = self.last_command = None
         self.identity = self.serial = 0
@@ -208,7 +214,9 @@ class GreenGuidance:
                 from .arrival_selection import guided_arrival
                 ref = None
                 for _, proposed, requirement in guided_arrival(observation, tracker, self.config):
-                    if adjustment_feasible(observation, proposed, tracker, self.adjustment_config, tracker.expected_activation):
+                    if (adjustment_feasible(observation, proposed, tracker, self.adjustment_config, tracker.expected_activation)
+                            and self.moving_support(proposed, now,
+                                next_query=now+self.config['plan_period_s'])['passed']):
                         ref, self.arrival_requirement = proposed, requirement
                         break
                 if ref is None:

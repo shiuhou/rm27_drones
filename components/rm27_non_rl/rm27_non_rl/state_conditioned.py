@@ -711,6 +711,24 @@ def prefix_package(terminal, parameters, predicted, tracker, geometry, strict_cl
                  assumption='REFERENCE_FORECAST_NOT_MEASURED_FUTURE_STATE'))
 
 
+def terminal_rejection_support(parent, application_s, config, dt, *, now):
+    """Time for a fresh, independently qualified brake after a rejected apply.
+
+    This is only parent-domain support, never future brake feasibility. A new
+    query owns its own current state, epoch, motor history and original budget.
+    """
+    application_tick = float(np.ceil((application_s-1e-9)/dt)*dt)
+    query = application_tick+dt
+    lead = min(config['green_guidance']['search']['handover_leads_s'])
+    brake_apply = float(np.ceil((query+lead-1e-9)/dt)*dt)
+    required = brake_apply+config['plan_blend_s'][0]+dt
+    start = max(now, parent.start)
+    support = parent_support(parent, start, 0., required-start)
+    return dict(passed=support['passed'], next_query_s=query,
+        brake_application_s=brake_apply, required_until_s=required,
+        parent_support=support, scope='TIME_SUPPORT_ONLY_FRESH_BRAKE_VALIDATION_REQUIRED')
+
+
 def update(guide, observation, estimate, tracker, geometry):
     """Opt-in closed loop; all branches keep the original absolute deadline."""
     from .green_guidance import approach_reference
@@ -804,6 +822,11 @@ def update(guide, observation, estimate, tracker, geometry):
             terminal_revalidation=terminal_revalidation,
             execution_scope='LOCAL_SENSOR_ESTIMATED_CONTACT' if p.kind=='TERMINAL' else None))
         guide.pending = guide.pending_arrival = None
+        if reason is not None and p.kind == 'TERMINAL':
+            # Application already used this tick's budget. Retry on the next
+            # control tick, with fresh inputs, rather than waiting a full period.
+            guide.next_query = now+tracker.dt
+            guide.events[-1]['retry_query_s'] = guide.next_query
     if guide.terminal:
         return guide._dispatch('APPROACH',estimate,now)
     if isinstance(guide.current,NoncontactPrefix):
@@ -880,6 +903,8 @@ def update(guide, observation, estimate, tracker, geometry):
         if contact_feedback_enabled(cfg) else deadline
     budget_tracking_ready = None
     opportunity_tracking = None
+    next_period_brake_support = terminal_rejection_support(
+        guide.current, now+cfg['plan_period_s']-tracker.dt, cfg, tracker.dt, now=now)
     if local_contact and checked_brake is not None:
         # Historical entry reserves are only a cost-allocation hint here, not
         # a bound on every candidate's footprint or an extra admission gate.
@@ -893,7 +918,7 @@ def update(guide, observation, estimate, tracker, geometry):
         # Dense screens are not preemptible. Leave room for their final stage
         # and a checked adjustment/exit when tracking is also unsettled.
         # This soft allocation never extends the absolute whole-query deadline.
-        if budget_tracking_ready is False:
+        if budget_tracking_ready is False or not next_period_brake_support['passed']:
             terminal_deadline = min(terminal_deadline, whole_deadline-.010)
     report,terminal = search(observation,estimate,guide.current,tracker,held,geometry,guide.clearance,cfg,
                              wall_deadline=terminal_deadline,entry_hint=guide.arrival_requirement,
@@ -912,15 +937,25 @@ def update(guide, observation, estimate, tracker, geometry):
         settings=report['selected_parameters']
         local=parameters_for(cfg,settings['center_offset_m'],settings['duration_s'],
                              settings.get('alignment_s'),settings.get('knot_position_offsets_m'))
+        rejection_support = terminal_rejection_support(guide.current, terminal.start, cfg, tracker.dt, now=now)
         if local_contact:
-            # search already ran the original producer, dense, motor, geometry,
-            # tracking and continuity checks within the same absolute deadline.
-            candidate,kind,predicted=terminal,'TERMINAL',selected.observation.vehicle
-            # parameters_for owns the candidate's mutable parameter branches;
-            # the registered run config is read-only, as in online replanning.
-            candidate_parameters=local
-            attempts.append(dict(kind=kind,passed=True,reason=None,
-                execution_scope='LOCAL_SENSOR_ESTIMATED_CONTACT',recovery='UNVALIDATED'))
+            if not rejection_support['passed']:
+                if not brake_checked:
+                    checked_brake = check_brake(prechecked=True)
+                    brake_checked = True
+                if checked_brake is not None:
+                    attempts.append(dict(kind='TERMINAL', passed=False,
+                        reason='TERMINAL_REJECTION_BRAKE_SUPPORT', rejection_support=rejection_support))
+                    candidate, kind, predicted = checked_brake, 'BRAKE', adjustment_state.observation.vehicle
+            if candidate is None:
+                # An unavailable exit does not invalidate an independently
+                # qualified terminal. Report missing retry support rather than
+                # inventing a brake or an extra terminal-admission threshold.
+                candidate,kind,predicted=terminal,'TERMINAL',selected.observation.vehicle
+                candidate_parameters=local
+                attempts.append(dict(kind=kind,passed=True,reason=None,
+                    execution_scope='LOCAL_SENSOR_ESTIMATED_CONTACT',recovery='UNVALIDATED',
+                    rejection_support=rejection_support))
         else:
             candidate,exit_check=prefix_package(terminal,local,selected.observation,tracker,geometry,
                 guide.strict_clearance,cfg,deadline,selected.activation)
@@ -979,6 +1014,10 @@ def update(guide, observation, estimate, tracker, geometry):
             prefix_gate.cancel('SOLVER_DEADLINE',now)
         guide.pending=guide.pending_arrival=None
         gate_reason='SOLVER_DEADLINE'
+    if guide.pending is None and not continuing['passed']:
+        # The normal query period no longer fits a checked successor. Use fresh
+        # inputs next tick; never spend another query budget on this same tick.
+        guide.next_query=now+tracker.dt
     guide.events.append(dict(time_s=now,kind='STATE_CONDITIONED_QUERY',
         status='PENDING' if guide.pending is not None else 'CONTINUE' if continuing['passed'] else 'REJECTED',
         action=None if guide.pending is None else guide.pending.kind,
@@ -995,6 +1034,8 @@ def update(guide, observation, estimate, tracker, geometry):
         query_local_brake_checked=brake_checked,
         query_local_brake_qualified=checked_brake is not None,
         terminal_budget_tracking_ready=budget_tracking_ready,
+        next_period_brake_support=next_period_brake_support,
+        next_query_s=guide.next_query,
         guidance_settling_until_s=settling,
         parent=guide.identity,epoch=estimate['epoch_id'],
         application_s=None if guide.pending is None else guide.pending.reference.start))

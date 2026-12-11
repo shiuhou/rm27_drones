@@ -90,6 +90,8 @@ def native_forecast(model_path, metadata, mapping, config, observation, referenc
     mujoco.mj_forward(model, plant.data)
     tracker = deepcopy(tracker)
     scorer = native.ContactScorer(plant, mapping, metadata, config)
+    if scorer.policy.outcome_based:
+        raise ValueError('CONTACT_OUTCOME_PROFILE_REQUIRES_INTEGRATED_EPISODE_SCORING')
     first = forbidden = recovery = None
     release_velocity = None
     release_command_s = None

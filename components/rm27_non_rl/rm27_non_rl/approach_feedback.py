@@ -75,6 +75,17 @@ def requirement(observation, estimate, parent, geometry, config, report):
     # at every receding-horizon replacement.
     requested_speed = min(measured_speed,
         float(config['green_guidance'].get('approach_speed_m_s', measured_speed)))
+    feedback = config['green_guidance'].get('contact_feedback', {})
+    speed_request = feedback.get('forward_speed_request_m_s')
+    if speed_request is not None:
+        speed_request = float(speed_request)
+        minimum = float(config['green_guidance'].get('minimum_moving_speed_m_s', .3))
+        cap = float(config['green_guidance']['approach_speed_m_s'])
+        if not (np.isfinite([speed_request, minimum, cap]).all()
+                and minimum <= speed_request <= cap <= config['maximum_speed_m_s']):
+            raise ValueError('INVALID_FORWARD_SPEED_REQUEST')
+        # An absolute navigation desire, never substituted for measured state.
+        requested_speed = speed_request
     navigation_speed = requested_speed
     translation = np.zeros(3)
     corrections, actions, basis = [], [], []
@@ -104,6 +115,10 @@ def requirement(observation, estimate, parent, geometry, config, report):
         excess = max(0., -float(margins['tangent_speed_m_s']))
         minimum_speed = float(config['green_guidance'].get('minimum_moving_speed_m_s', .3))
         if excess > 0. and com_part > max(0., rotation_part) and forward_sensitivity > 1e-9:
+            if speed_request is not None:
+                # A supported slowdown overrides acceleration in BOTH full and
+                # half-strength proposals, including their common baseline.
+                navigation_speed = requested_speed = min(requested_speed, measured_speed)
             reduction = min(MAX_SPEED_CORRECTION_M_S, excess/forward_sensitivity,
                             max(0., measured_speed-minimum_speed))
             if reduction > 0.:

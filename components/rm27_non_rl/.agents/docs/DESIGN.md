@@ -17,6 +17,51 @@ control loop. Preserve the G0 noncontact registration and local-contact isolatio
 The first-trial acceptance is defined in SPEC; complete recovery remains a
 separate capability with its existing gates.
 
+## Initial moving-reference selection
+
+Initial inverse-arrival candidates must satisfy both existing dynamic feasibility
+and successor-reference support before selection. A candidate passing dynamics
+but lacking enough time for a subsequent query must not hide a later candidate
+that satisfies both. The selected reference still passes the original final
+support and scene checks. This fixes initial selection only; rejected terminal
+handover still requires a separately validated timely brake or successor.
+
+## Rejected terminal and finite navigation time
+
+A rejected local terminal application schedules a fresh query on the next
+control tick. A query without a pending successor does the same when the parent
+cannot support the normal next query. Each query keeps the original wall budget;
+no checked brake, predicted state or authority is carried into a later query.
+When the parent cannot support braking after the next normal query period, a
+qualified current-query brake receives the existing 10 ms dispatch reserve even
+if terminal tracking appears ready. Actual adoption checks remain mandatory.
+A terminal lacking time for a rejection and fresh brake is replaced by this
+query's qualified brake when one exists; lack of a qualified brake does not
+manufacture an additional terminal admissibility gate. These are finite-domain
+and scheduling checks, not a physical guarantee of safe exit.
+
+`green_guidance.contact_feedback.forward_speed_request_m_s` optionally requests
+an absolute forward navigation speed within the original moving minimum, approach
+cap and flight maximum. Without it, the measured-speed/cap behavior is unchanged.
+The original contact diagnostic's SLOW action overrides acceleration for both
+full and half correction proposals. Observation, current-distance duration seed,
+motor history and all independent generation/adoption checks remain unchanged.
+
+## Shared contact outcome profile
+
+`asm2_integrated.run` consumes Sim's `ContactScorer.policy`; selection is the
+explicit configuration key `contact_outcome_profile`. Legacy is the default.
+With `rm27.contact_outcome.v1`, raw `secondary_contact` and `contacts.json`
+remain diagnostic evidence, while `contact_safety_blocked` and `forbidden`
+reflect the chosen policy. All four decisions (first contact, recovery,
+continuation safety, final success) use that policy. The new-profile recovery
+hold uses native interval extrema, estimate freshness and actual no-contact
+dwell; a subsequent target touch restarts hold. Existing numeric gates remain.
+No scorer state is sent to FlightRuntime or PostRecoveryContinuation: the
+controller still starts motion from its own acquired estimate and readiness.
+The summary's `legacy_recovery` key is retained for schema compatibility and
+means the first recovery stage under the explicitly recorded profile.
+
 ## Scheduled recovery through the existing tracker
 
 `ApproachTracker` accepts `approach_position_gain_per_s2` and
@@ -717,6 +762,23 @@ external packet can be older than the estimator's represented capture after
 reordering; conservative refusal/timeout remains possible, without granting
 pre-event anchor authority or guaranteeing maximum observation availability.
 
+The opt-in `direct_event_recovery` extends the direct ApproachTracker executor
+to an impact arriving before scheduled release. It requires
+`recovery_controller=approach_tracker`; the default unsupported-event refusal
+remains unchanged. This is an explicit event interruption, not a successful
+same-state reference splice: its receipt records a null splice verdict and the
+actual command transition remains measurable. It retains tracker rate and
+motor history, the configured normal acceleration and the acquisition/deadline
+rules above. While awaiting the new raw translation capture, translation gains
+are zero; valid attitude/rate/world alignment and finite context remain required.
+This private Native capability does not grant PX4 contact authority.
+
+Incremental clearance recovery skips rotation queries when estimated normal
+velocity is negative: the original selection requires nonnegative velocity,
+so no candidate could be selected. The configured release and fallback
+diagnostics are identical. Nonnegative velocity retains every original query
+and gate; this is a cost reduction, not a change to clearance qualification.
+
 The data path remains SensorRecorder → SensorEstimator → FlightRuntime →
 guidance/planner/tracker/recovery commands → native plant. Offline scoring reads
 truth independently. The estimator consumes IMU/external packets, never the
@@ -897,3 +959,7 @@ ACK and freshness checks remain authoritative. The decoded object is an
 evaluation-only view: it rejects earlier/nonfinite evaluation and cannot be
 serialized as a live ownership reference. End extrapolation is preserved.
 This private codec does not extend contact authority or change shared schemas.
+
+## Onboard consumer 導航
+
+[雙向協作與現有接口](../../../../docs/INTEGRATION.md#onboard-non-rl-cooperation) 列出 Onboard 的 MissionSteps、SavedReferenceTracker、PX4 state adapter 及交接協議。Non-RL 保持算法所有權；板端串口／接管／LAND 由 Onboard 擁有。O13 opt-in 回饋不是 simple_hover 的爬升前饋，兩者控制層級、單位及驗證證據不同，不可按名稱直接互換。

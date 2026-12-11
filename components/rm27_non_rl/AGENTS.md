@@ -51,3 +51,5 @@ require their own explicit user authorization.
 Run focused tests before full component tests and the simulator/M3 regression.
 Report PASS, FAIL, NOT_RUN and BLOCKED separately. Historical ASM2 is an aircraft
 and experiment identifier; the research line is formally **RM27 Non-RL**.
+
+涉及 Onboard／Non-RL 跨線復用或交接時，先讀[雙向協作入口](../../docs/INTEGRATION.md#onboard-non-rl-cooperation)，核對既有 caller／callee、控制量與驗證層級；進度寫回 owning ROADMAP，另一邊引用，不複製活動計畫或試驗預算。
