@@ -6,7 +6,9 @@
 
 本輪驗證：Onboard 450 PASS／45 SKIP，Non-RL五個受影響測試檔430 PASS。廣域onboard+contracts初跑22 FAIL／587 PASS／55 SKIP／59 ERROR，含缺少ignored原始資料及來源身份／契約斷言，沒有以縮小範圍冒充全倉通過。原始SITL FAIL如下，沒有重新飛行或部署。
 
-發布狀態以git log與主repo分支包含源分支的檢查為準；本文件在提交前寫入，不預報merge成功。整合與原有修改保留證明將寫入同一.agents/runs/merge-delivery-20261211及活動PLAN。沒有遠端push授權或執行。
+發布結果：00b44c5、bd69656、d08181b、b5b51d0 四個提交已快轉合入主repo astra/research；該分支之後並行收到Non-RL的50599af，已保留。13個預演衝突以保留既有主repo程式／測試及文件增量處理；主repo原first_flight與測試仍為未提交覆蓋，並未以源分支版本覆寫。新增simple_hover／MissionSteps已交付。
+保留驗證通過：主repo檔案樹與解衝突後快照一致，子模組dirty狀態不變；備份後出現的M20交接段落也從實際stash還原。refs/backup/rm27-main-at-merge-20261211與stash d8c8a403b4237cb2393d1339d371fdd41619112a保持可回復；詳見.agents/runs/merge-delivery-20261211/verification.json及resolutions.json。
+合併後檢查：Non-RL六測試檔433 PASS；機載五測試檔188 PASS／1 FAIL。失敗為既有reference_codec來源SHA與保存候選不符，reference_tracking、reference_codec和該test在合併前後byte-identical；未改來源鎖。沒有遠端push、硬體操作或新實飛。
 
 下面保留本輪提交前最後的測試與資料交付內容，避免發布記錄取代實驗結論。
 

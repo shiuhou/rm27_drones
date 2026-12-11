@@ -1,3 +1,7 @@
+## 主倉整合結果（2026-12-11）
+
+f8b0整理為研究00b44c5、硬體bd69656、機載d08181b、文件b5b51d0並已合入主repo astra/research。並行Non-RL提交50599af保留。主repo既有first_flight／測試等未提交版本與dirty子模組未覆寫，新增簡化任務已加入；Git備份refs/backup/rm27-main-at-merge-20261211與stash保留。合併後433項Non-RL PASS；機載188 PASS／1 FAIL（既有保存參考source SHA不符，相關三檔與合併前完全相同）。這是提交與整合交付，不宣稱全倉測試、SITL或真機合格；未push。
+
 ## 工作樹整理與主倉整合準備（2026-12-11）
 
 本輪使用者明確授權提交f8b0工作樹並合併主repo，保留原有修改。源分支 codex/rk3576-mission-integration-20261211；研究／硬體／機載／文件分組提交。主repo既有123個檔案變更已建立Git備份refs/backup/rm27-main-before-20261211與本地tar/hash快照；dirty子模組不操作。Non-RL已有主repo較新工作，整合時保留，不以舊工作樹覆寫。
