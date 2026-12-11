@@ -984,6 +984,16 @@ def test_free_flight_tracking_feedback_is_bounded_and_default_off():
     baseline = ApproachTracker(metadata, config)
     assert baseline.free_flight_tracking_bias(state, reference, 0.) is None
     baseline_command = baseline.command(state, reference, 0.)
+    unchanged = ApproachTracker(metadata, config).command(state, reference, 0.)
+    for actual, expected in zip(baseline_command[:2], unchanged[:2]):
+        if isinstance(actual, np.ndarray):
+            np.testing.assert_array_equal(actual, expected)
+        elif hasattr(actual, 'body_rates_flu_rad_s'):
+            np.testing.assert_array_equal(actual.body_rates_flu_rad_s, expected.body_rates_flu_rad_s)
+            assert actual.collective_force_N == expected.collective_force_N
+        else:
+            assert actual == expected
+    assert baseline_command[2] == unchanged[2]
 
     config['free_flight_tracking_feedback'] = dict(
         gain_per_s3=8., limit_m_s2=.12, max_gap_s=.1)
@@ -1009,9 +1019,30 @@ def test_free_flight_tracking_feedback_is_bounded_and_default_off():
         candidate.free_flight_tracking_bias(
             sample(4.2, np.zeros(3), np.zeros(3), 'SENSOR_ESTIMATE'),
             reference, 4.2)
+    saved_state = dict(candidate.free_flight_feedback_state)
+    saved_bias = candidate.free_flight_feedback_bias_m_s2.copy()
+    assert candidate.free_flight_feedback_state['time_s'] == saved_state['time_s']
+    np.testing.assert_array_equal(candidate.free_flight_feedback_state['error'], saved_state['error'])
+    np.testing.assert_array_equal(candidate.free_flight_feedback_bias_m_s2, saved_bias)
     candidate.reset_free_flight_feedback()
     np.testing.assert_array_equal(candidate.free_flight_feedback_bias_m_s2, np.zeros(3))
     assert candidate.free_flight_feedback_state is None
+
+
+def test_free_flight_feedback_is_cleared_at_integrated_phase_handoffs():
+    from types import SimpleNamespace
+    from rm27_non_rl.asm2_integrated import FlightRuntime
+
+    calls = []
+    runtime = FlightRuntime.__new__(FlightRuntime)
+    runtime.phase = 'APPROACH'
+    runtime.tracker = SimpleNamespace(reset_free_flight_feedback=lambda: calls.append(runtime.phase))
+    for phase in ('SEPARATION', 'ATTITUDE_STABILIZATION', 'VELOCITY_RECOVERY',
+                  'POSITION_HOLD', 'POST_RECOVERY_CONTINUATION'):
+        runtime._set_phase(phase)
+    assert len(calls) == 5
+    runtime._set_phase('APPROACH')
+    assert len(calls) == 5
 
 
 def test_estimate_latency_and_target_loss_do_not_restore_truth():

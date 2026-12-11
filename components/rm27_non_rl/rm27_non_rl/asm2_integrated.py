@@ -281,6 +281,16 @@ class FlightRuntime:
                 (1.-self.tracker.activation_decay)*motors)
         return action, motors, diagnostic
 
+    def _set_phase(self, phase):
+        """Advance the phase and clear opt-in free-flight feedback at handoff."""
+        if phase != self.phase and phase in {
+                'MODEL_NORMAL_RELEASE_WAIT_TRANSLATION', 'SCHEDULED_SEPARATION_UNCONFIRMED',
+                'SEPARATION', 'ATTITUDE_STABILIZATION', 'VELOCITY_RECOVERY',
+                'POSITION_HOLD', 'ATTITUDE_ONLY_TRANSLATION_UNAVAILABLE',
+                'POST_RECOVERY_CONTINUATION'}:
+            self.tracker.reset_free_flight_feedback()
+        self.phase = phase
+
     def receive(self, packets):
         for packet in packets:
             self.records.append(packet)
@@ -448,7 +458,7 @@ class FlightRuntime:
                     # cancelled. This is neither a zero-velocity observation nor
                     # a geometry/exit certificate.
                     desired = release
-                    self.phase = 'MODEL_NORMAL_RELEASE_WAIT_TRANSLATION'
+                    self._set_phase('MODEL_NORMAL_RELEASE_WAIT_TRANSLATION')
                     diagnostic['incremental_leveling'] = dict(blend_weight=0.,
                         admissible_rotation=False, normal_release_fallback=True,
                         source='POST_EVENT_RAW_TRANSLATION_PENDING_NOT_CLEARANCE_PROOF')
@@ -484,19 +494,19 @@ class FlightRuntime:
                         initialization_elapsed=(None if event_initialization is None else
                             now-event_initialization['anchor_adoption_s']),
                         retreat_speed_m_s=self.scheduled_retreat_speed)
-                self.phase = 'SCHEDULED_SEPARATION_UNCONFIRMED' if self.event is None else 'SEPARATION'
+                self._set_phase('SCHEDULED_SEPARATION_UNCONFIRMED' if self.event is None else 'SEPARATION')
                 if elapsed >= .09 and (not incremental or self.recovery_blend_weight >= 1.):
-                    self.phase = 'ATTITUDE_STABILIZATION'
+                    self._set_phase('ATTITUDE_STABILIZATION')
                     if measured.rotation[2, 2] > np.cos(np.deg2rad(10)):
-                        self.phase = 'VELOCITY_RECOVERY'
+                        self._set_phase('VELOCITY_RECOVERY')
                 if elapsed > 1.2 and np.linalg.norm(measured.velocity) < .15:
                     if self.hold_position is None:
                         self.hold_position = measured.position.copy()
                     if any(mode.value == 'POSITION_HOLD' for mode in decision.recovery_modes):
-                        self.phase = 'POSITION_HOLD'
+                        self._set_phase('POSITION_HOLD')
                         desired = (self.hold_position, np.zeros(3), np.zeros(3), np.zeros(3))
             elif not pending_event_anchor:
-                self.phase = 'ATTITUDE_ONLY_TRANSLATION_UNAVAILABLE'
+                self._set_phase('ATTITUDE_ONLY_TRANSLATION_UNAVAILABLE')
                 desired = (measured.position, measured.velocity, np.zeros(3), np.zeros(3))
             analytic_continuation = None
             continuation_began = time.perf_counter()
@@ -510,7 +520,7 @@ class FlightRuntime:
                     getattr(self.guidance, 'strict_clearance', self.continuation_clearance))
                 diagnostic['continuation'] = self.continuation.diagnostic
                 if analytic_continuation is not None:
-                    self.phase = 'POST_RECOVERY_CONTINUATION'
+                    self._set_phase('POST_RECOVERY_CONTINUATION')
                     desired = analytic_continuation.at(now)
                     if before is not analytic_continuation:
                         diagnostic['continuation_reference'] = reference_record(
@@ -592,21 +602,21 @@ class FlightRuntime:
                 self.recovery.observe(anchor_state, measurement_time_s=external['acquisition_s'],
                     delivery_time_s=external['delivery_s'], source=external['source'])
                 desired = self.recovery.reference(measured)
-                self.phase = 'SEPARATION'
+                self._set_phase('SEPARATION')
                 elapsed = now-self.event['value']['upper_s']
                 if elapsed >= .09:
-                    self.phase = 'ATTITUDE_STABILIZATION'
+                    self._set_phase('ATTITUDE_STABILIZATION')
                 if elapsed >= .09 and measured.rotation[2, 2] > np.cos(np.deg2rad(10)):
-                    self.phase = 'VELOCITY_RECOVERY'
+                    self._set_phase('VELOCITY_RECOVERY')
                 if self.phase == 'VELOCITY_RECOVERY' and np.linalg.norm(measured.velocity) < .15 and elapsed > 1.2:
                     if self.hold_position is None:
                         self.hold_position = measured.position.copy()
-                    self.phase = 'POSITION_HOLD'
+                    self._set_phase('POSITION_HOLD')
                     desired = (self.hold_position, np.zeros(3), np.zeros(3), np.zeros(3))
             else:
                 if now-self.event['value']['upper_s'] > .05:
                     raise RuntimeError('POST_IMPACT_TRANSLATION_UNAVAILABLE')
-                self.phase = 'MODEL_NORMAL_RELEASE_WAIT_TRANSLATION'
+                self._set_phase('MODEL_NORMAL_RELEASE_WAIT_TRANSLATION')
                 desired = (measured.position, measured.velocity,
                            self.normal*(9.81*self.normal[2]+1.2)-[0., 0., 9.81], np.zeros(3))
             action, _ = feedback(measured, desired, self.metadata['mass_kg'],
@@ -632,6 +642,7 @@ class FlightRuntime:
             if previous_guide is not guided:
                 diagnostic['adopted_reference'] = dict(kind=self.guidance.kind, **reference_record(guided))
             if self.guidance.terminal:
+                self.tracker.reset_free_flight_feedback()
                 self.reference = guided
                 self.tracker.normal_feedback_active = True
                 self.first_plan = now
@@ -648,7 +659,7 @@ class FlightRuntime:
                 self.handover = Reference(Septic((measured.position, measured.velocity, zeros, zeros),
                     (goal_position, goal_velocity, zeros, zeros), 1.5), now)
             if now < self.handover.end:
-                self.phase = 'HANDOVER'
+                self._set_phase('HANDOVER')
                 action, motors, _ = self.tracker.command(measured, self.handover, now)
                 return action, motors, diagnostic
             if self.reference is None:
@@ -656,6 +667,7 @@ class FlightRuntime:
                 if self.reference is None:
                     raise RuntimeError('INITIAL_REFERENCE_INFEASIBLE')
                 self.tracker.normal_feedback_active = True
+                self.tracker.reset_free_flight_feedback()
                 self.first_plan = now
                 diagnostic['adopted_reference'] = dict(kind='INITIAL', **reference_record(self.reference))
                 self.next_plan = now+.2
@@ -680,6 +692,7 @@ class FlightRuntime:
                 reason = self.pending_contract.invalid_reason(now=now,parent=self.reference.start,
                     epoch=estimate['epoch_id'],valid=valid_attitude and valid_translation)
             if reason is None:
+                self.tracker.reset_free_flight_feedback()
                 self.reference = self.pending_reference
                 self.replans[-1].update(status='APPLIED', actual_application_s=now)
                 diagnostic['adopted_reference'] = dict(kind='REPLACEMENT', **reference_record(self.reference))
@@ -791,7 +804,7 @@ class FlightRuntime:
             self.next_plan = now+.2
         if now > self.reference.end+.075:
             raise RuntimeError('CONTACT_EVENT_NOT_OBSERVED')
-        self.phase = 'APPROACH'
+        self._set_phase('APPROACH')
         action, motors, _ = self.tracker.command(measured, self.reference, now)
         if self.guidance is not None:
             self.guidance.last_command = motors.copy()

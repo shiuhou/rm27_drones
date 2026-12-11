@@ -960,6 +960,65 @@ evaluation-only view: it rejects earlier/nonfinite evaluation and cannot be
 serialized as a live ownership reference. End extrapolation is preserved.
 This private codec does not extend contact authority or change shared schemas.
 
+## Multidirectional entry and physical integration (2026-12-09)
+
+The approved domain is front-side ±45 degrees. Scenario generation uses the
+plate's horizontal normal and an orthogonal lateral axis, with initial yaw
+along travel. A continuous predecessor must accelerate into each nominated
+entry state. Native qualification records the actually acquired crossing
+position, speed, roll/pitch and yaw. A configured velocity during supported
+startup is insufficient because the existing fixture zeroes velocity before
+release.
+
+The development branch uses a C5 continuous position predecessor and a C3
+heading schedule. It aligns heading before the existing terminal-query
+window. Position, attitude, angular-rate/acceleration/jerk demand and
+collision screening must describe the same reference. The old fixed-X
+attitude reconstruction rejects ±45-degree heading seams in the initial
+screen. The analytic yaw screen explicitly queries yaw-bearing poses.
+Its scope is nominal approach feasibility, pending runtime/planner integration
+and native evidence.
+
+### Required input mapping for future vision
+
+| Input | Existing owner or representation | Integration requirement |
+|---|---|---|
+| Vehicle p/v/q/body rate | Onboard VehicleState from PX4 ODOMETRY | Preserve source, epoch, frame and sample timestamp |
+| Plate centre, normal and finite boundary | Registered target geometry plus visual pose | Produce metric pose in a registered frame, including normal sign and effective-area bounds |
+| Marker-to-plate transform | Target calibration | Green-marker detection becomes usable only with its geometric transform and scale evidence |
+| Camera-to-body transform | VIO/Tracking calibration | Include calibration identity and timing, transport both rotation and translation |
+| Observation quality | Sensor producer | Carry measured covariance/quality or explicit UNKNOWN; report assumed simulation perturbations |
+| Clock relation | Onboard Timestamp/timesync | Check sample age and clock epoch at plan and adoption |
+| Parent and actuator history | Existing handover and issued commands | Preserve current reference and command-derived motor uncertainty |
+| Control authority | Onboard mission/lease | Validate navigation-to-RateThrust handoff, expiry, failure exit and RC takeover separately |
+
+Visual development uses saved images/messages and declared synthetic target
+errors through this same boundary before hardware execution. Frozen-model
+tests apply ±3 mm position, ±1 degree normal, 20 ms extra delay and
+pre-commitment target loss individually. These are test assumptions. Real
+acceptance margins must use measured uncertainty and available physical
+reserve. Loss after contact commitment requires a separately validated
+short-horizon execution/recovery policy.
+
+### Hardware migration checklist
+
+The checked-in simulator aircraft is 142 g. The user's newer 160 g,
+135 × 125 mm vehicle requires a source-identified model from the flight-data
+owner. Required items are ready-to-fly mass, COM, full inertia, contact-pad and
+airframe geometry, thrust/voltage mapping, motor response, rate-loop settings
+and actual firmware identity. Missing entries retain UNKNOWN status.
+
+Current Onboard reference_mission is a saved-reference SITL probe using a
+RateThrust adapter. A normal navigation-to-contact handoff on RK3576 still
+requires timing, freshness, authority and packet-update validation on the
+actual runtime. The root hardware handoff reports a receive-only UART check;
+that receipt does not cover contact control or current visual pose delivery.
+
+Before a physical first-contact test, prepare measured state/target inputs,
+machine/model identity, offboard/RC takeover evidence and the user's concrete
+post-contact handling arrangement. Flight, arming and firmware/parameter
+changes require their explicit hardware authorization.
+
 ## Onboard consumer 導航
 
 [雙向協作與現有接口](../../../../docs/INTEGRATION.md#onboard-non-rl-cooperation) 列出 Onboard 的 MissionSteps、SavedReferenceTracker、PX4 state adapter 及交接協議。Non-RL 保持算法所有權；板端串口／接管／LAND 由 Onboard 擁有。O13 opt-in 回饋不是 simple_hover 的爬升前饋，兩者控制層級、單位及驗證證據不同，不可按名稱直接互換。

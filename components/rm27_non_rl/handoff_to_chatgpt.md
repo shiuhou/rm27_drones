@@ -1,9 +1,44 @@
 # RM27 Non-RL handoff
 
-**Snapshot:** 2026-12-06 (Asia/Shanghai)
+**Snapshot:** 2026-12-10
 **Research line:** RM27 Non-RL
+
+M20 airborne noncontact sensor-only SITL: one completed speed-and-stop flight each at 0.50, 0.80 and 1.20 m/s. Numerical optical flow/range and PX4 attitude; no GT or odometry feedback/scoring. No absolute position witness. Archived M19 first-contact speed predicates stayed 6/6 observable across all three bounds, three unavailable. Static 15/30/50 cm checkerboard views and RGB corner checks recorded; field marker recognition untested. [Versioned results and reproduction](docs/notes/evidence/m20_sensor_free_space_01/README.md).
+
+使用者確認中心為理想位置，實際接觸斑在有效區內為幾何判準，保留歷史 scorer。非接觸來速更新為 0.50／0.80／1.20 m/s。四趟舊 ULog 的光流速度旁路重算完成，非純感測器閉環。新三組閉環尚未執行；現有 runner 依賴里程計且限速 0.95 m/s。水平保持候選半徑 10 cm，無獨立位置觀測時不可驗證。 [光流回放](.agents/runs/m20_noncontact_flow_review_01/flow.csv)。
+
+M20 真機感測器限制：後續非接觸試驗的任務控制與評估均不讀真值、里程計或等價的融合位置／速度。已用六份舊 ULog 單獨回放向下測距，末兩秒相對靜止初值增加 6.00–9.89 mm。舊飛行本身使用里程計；新的感測器閉環與三維保持尚未驗證。 [回放](.agents/runs/m20_noncontact_height_01/range_only.csv)。
+
+六趟最後兩秒，控制器看到的平均高度偏差為 −1.25 至 +1.21 mm，實際則高出 9.58–11.86 mm。離線用當趟 PX4 測距相對釋放時的變化估算高度，六例的絕對誤差 P95 均下降（12.33–15.67 → 4.12–8.96 mm）。保留此方法作非接觸保持階段候選，閉環保持效果待驗。 [六趟結果](.agents/runs/m20_noncontact_height_01/height.csv)。
+
+M20 free-space brake test, 0.20 / 0.50 / 0.80 m/s. Six independent PX4 SITL flights finished, zero of six held the registered point within 10 mm for 2 s. Adaptive duration reached sustained low speed 68 and 128 ms earlier at the two faster speeds, and 188 ms later at low speed. At high speed final position P95 grew from 13.82 to 17.46 mm. Retain fixed duration for comparison. Next check the saved vertical estimate against actual height through the hold. [Results](.agents/runs/m20_fast_noncontact_brake_01/results.csv).
+
+Noncontact brake candidate implemented in a private mission. Archived 334-tick baseline replay exact; candidate changes references by up to 6.856 mm. New localhost flow/range PX4 baseline refused before arming at 0.02 m, below the existing 0.08 m near-ground gate. One native launch; candidate comparison NOT_RUN. [Results](docs/notes/multidirectional_entry.md#m20-非接觸平移制動候選).
+
+Noncontact sensor preflight on the saved four-second moving prefix. Front 112° HFOV and straight-down mono OpenVINS P95 errors were 50.14 and 34.54 mm versus 5.46 mm for saved PX4 flow/range. Same IMU and 73 pose times. Nominal pinhole optics and assumed mount, no hardware calibration. No new native flight or external-vision fusion. [Metrics](.agents/runs/m20_front_flow_preflight_01/metrics.json).
+
+M20 recovery localization replay, one development flight. Using the exposure-time attitude reduced the final visible anchor’s vehicle-position error from 12.734 to 2.831 mm. Subsequent OpenVINS displacement still produced 11.207–12.318 mm position error over the last 2 s of recorded imagery. The private runner includes the endpoint patch. Its six-case replay matched all 22,080 saved command rows and passed the original end-window checks; out-of-support previews were rejected. Across the six flights the maximum PX4 relative travel error in the final 2 s was 5.36–7.02 mm relative to continuation adoption. Closed-loop outcome remains untested. [Results and reproduction](docs/notes/multidirectional_entry.md#m20-分離後的定位回放).
+
+M19 saved-flight recovery review (zero physics). Nine archived outcomes retained. Six reached qualified contact, separation and stable recovery. From first contact to the end of the stable interval their sampled maximum height losses were 20.7–38.1 mm. The lowest saved height occurred 0.276–0.299 s after first touch in all six cases, before scored separation at 0.338–0.360 s. At the frame nearest scored separation, vertical velocity was upward at 0.116–0.136 m/s and horizontal speed was 0.724–0.841 m/s. Three of six had multiple contact episodes. No whole-run continuation pass. See [nine-case CSV](.agents/runs/m19_recovery_review_01/cases.csv) and [recovery curves](.agents/runs/m19_recovery_review_01/recovery.png). The contact load column sums solver-local normal forces at each instant; it is a simulation diagnostic. No native launches were consumed.
 **Long goal:** continuous navigation → state-conditioned planning → qualified contact → separation → stable recovery
-**Current state:** O5 native retry remains the best private complete contact→separation→recovery→continuation action. O6 remains a valid zero-physics non-pair audit. O7 consumed one native launch per exact-state branch but failed to produce an isolated pair: baseline hit a prefix-runner source transition at release, while the endpoint-cap branch reached its private query and was rejected by the unchanged recovery-scene/30 ms gates. O8 qualified the split-worker timing path but failed the unchanged terminal speed reserve. O9 ruled out terminal-only changes. O10 then screened joint parent/entry braking on the same recorded prefix: `+8.5 mm` passed every preserved physical, scene, recovery and 30 ms software gate twice; `+8 mm` remained just above the speed reserve and `+10 mm` exceeded the 30 ms deadline. O11 used its separately registered native launch and failed at a wrong-surface collision; the new offline alignment diagnosis places the earliest demonstrated loss in position/pad alignment before contact, while preserving O5 and lease-03 as non-paired comparisons. O12 consolidated the exact profile matrix, O1–O11 retention classes and saved-data tracking/estimator decomposition; O13 now provides a default-off free-flight feedback candidate and zero-physics estimator/reference replay, with native validation still pending. O10/O11/O12/O13 did not change shared/default behavior. No native job, solver, build, training or hardware operation is running.
+
+The [active milestone sequence](.agents/plans/plan_asm2_autonomous_handover_01.md#m19-至-m22-融入順序) starts with a three-way replay of the same last plate observation using a held relative pose, PX4 ego-motion, or OpenVINS ego-motion. M20 compares trajectory timing and schedules a paired noncontact SITL test once the VIO inputs pass replay checks. M21 reserves the confirmation and perception cases for the frozen candidate. M22 can prepare measured sensor and airframe inputs in parallel.
+
+**Pre-contact vision proposal.** On the archived −45° / 0.35 m/s trajectory, an ideal 45° downward camera brings all four plate corners into 137/330 frames, versus 120/330 at the original 12°. Its last full view occurs 830 ms before contact versus 310 ms. This geometric comparison keeps the camera centre fixed. Detection with alternate optics is untested. Proposed next experiment compares PX4 and OpenVINS propagation of the same last plate observation, followed by visibility-aware yaw and braking candidate assessment. See [paper evidence, experiment and suggested implementation](docs/notes/multidirectional_entry.md#碰前視覺與-m19-的下一個候選).
+
+**Current state:** The approved M19–M22 programme now has a generated entry matrix, an analytic yaw schedule and a continuous acceleration predecessor. Nine current-PX4-estimator development flights completed across −45/0/+45 degrees and nominated speeds 0.20/0.35/0.50 m/s. Qualified contact, separation and stable recovery passed in 6/9. Three failures remain at entry tracking reserve, terminal physical reserve and requested-rate headroom. Whole-run continuation remains incomplete. M20 is partial, confirmation/perception evaluation is NOT_RUN, and the domain is unqualified. M22 input and hardware preparation requirements are recorded in DESIGN. There are no active jobs.
+
+**M19 OpenVINS sidecar (2026-12-10).** The −45° / 0.35 m/s run supplies 330 synchronized virtual front-camera images and 4,280 original HIL IMU windows. Pinned OpenVINS emits 278 poses with 231 accepted visual updates. Against the saved PX4 flow/range/IMU estimator, position P95 is 53.76 versus 5.46 mm during entry and 9.50 versus 19.44 mm in the last 2 s. A byte-matched extra 1.352 s of support yields 56.11 mm entry P95 and identical first pose/update times. Ideal labeled plate corners give valid metric PnP in 120 frames. The final direct plate measurement precedes first contact by 310 ms. The nearest contact frame has 2.36 mm plate-center error when coasting the last plate location with VIO. The camera and HIL timing, transport and modeled plate geometry pass. Continuous position aiding remains unqualified and both noncontact SITL cases are NOT_RUN, with native budget 9/27. Next preflight needs image-update support and measurement uncertainty for staged aiding plus the relative plate age during loss of visibility. 148 sensor/replay tests pass. See the [reproduction and findings](docs/notes/multidirectional_entry.md#m19-openvins-and-relative-plate-replay) and [raw artifacts](.agents/runs/m19_vision_replay_01/).
+
+**M19 continuation diagnosis (2026-12-10).** All six contact/recovery passes adopted the 4 cm successor and satisfied the estimate-side 2 s dwell. Their estimate-to-actual position difference was 12.04–24.41 mm at aligned sample times in the final 2 s. Five stayed outside the real 10 mm goal tolerance at every saved post-motion sample. The sixth had a longest sampled span of 0.372 s inside tolerance. All six reference-expiry stops were reproduced 4 ms before the reference end when the controller requested 20 ms of preview. A private patch supplies 20 ms of screened constant-tail preview and ends assessment at the original deadline. Both replays exactly matched 22,080 saved commands, and the patch computed all six formerly refused ticks under the original gates. Continuation query/adoption took 8.72–11.41 ms and 17 focused tests passed. Simulation of the patch remains NOT_RUN and the six physical holds retain their INCOMPLETE status. See the [diagnosis and reproduction](docs/notes/multidirectional_entry.md#continuation-endpoint-and-observed-hold-error) and [private patch](.agents/runs/m19_continuation_endpoint_01/continuation_endpoint.patch).
+
+**M19/M20 evidence (2026-12-09):** [Development report](docs/notes/multidirectional_entry.md), `.agents/runs/m19_multidirection_01/native_results.json` and `native_approaches.png`. The original fixed-X approach had 45-degree seams for oblique starts. The private C5 lead-in and C3 yaw references pass nine nominal geometry/actuator screens and fly the entry continuously. All measured entry roll/pitch values lie within ±5 degrees. The 6/9 successful contact cases have total active contact time 1.1–12.9 ms. Development timings are still fixed-family choices, so online joint timing selection and physically completed rejection exits remain pending. Native allocation consumed 9/27. Focused 163, full Non-RL 784, simulator/M3 64 tests plus four subtests passed. The first hardware milestone remains qualified first contact with separately reviewed post-contact handling.
+
+**O18 evidence (2026-12-09):** [Report](docs/notes/o18_live_estimator_native.md) and `.agents/runs/o18_live_estimator_native_01/`. Raw ODOMETRY audit passed for all 2,695 command rows, one source identity and sample ages 4–16 ms. Native query passed at 29.514 ms, actual terminal adoption at 19.224 s had 2.475 mm COM residual. First contact 20.3610 s, separation 20.6961 s, stable interval 21.4145–22.4145 s. The final two seconds of actual sampled goal error were 21.483–23.668 mm. One launch consumed, 268,040 complete intervals, PX4 exited, sources unchanged. Focused tests 72, Non-RL 782, M3 58 plus four subtests passed. Full-state pairing and independent-start robustness remain UNKNOWN.
+
+**O17 update (2026-12-08):** One native O16 validation passed the terminal query at 26.77 ms and adopted at 19.204 s. The native envelope stopped it before first contact at 20.4854 s, when speed reached 0.9500547 m/s against 0.95 m/s. COM residual at adoption was 58.964 mm versus 43.637 mm in O11 and 2.936 mm in O5. Canonical clearance passed through the stop. Other Q terms were blocked, and continuation and hold were unreached. Keep the integration evidence and park the feedback candidate for this saved-estimator profile. Live-estimator performance remains unknown. See [O17 result](docs/notes/o17_free_flight_native.md).
+
+**O16 update (2026-12-08):** Saved-input replay qualifies the isolated runner wiring and its 60 ms feedback taper through the original terminal adoption gates. O11 default-off commands match all 1,056 saved rows exactly. With feedback, the O5 fixture passes terminal and continuation adoption and reaches the recorded estimate-based hold. The paired O11 fresh queries pass at 27.86 ms off and 26.49 ms on. An earlier on query failed at 35.28 ms against the same 30 ms limit. O16 has zero native launches and physical drift improvement remains unknown. See [O16 replay](docs/notes/o16_free_flight_runner_replay.md).
 
 This is the self-contained handoff for the Non-RL component. It records what is actually evidenced, what remains incomplete, and how to inspect the evidence. It does not grant deployment, hardware, shared-authority or additional experiment permission.
 
@@ -60,6 +95,8 @@ Lease-03's continuation FAIL remains unchanged. The historical complete private 
 | **O11 — native alignment diagnosis** | **NATIVE FAIL / OFFLINE DIAGNOSTIC PASS** | The separately registered `+8.5 mm` branch stopped at `20.2471 s` on `WRONG_SURFACE_CONTACT`; earliest saved COM residual >5 mm was `17.7600 s`, and terminal adoption already had `43.637 mm` COM / `22.192 mm` pad-plane residual. The intended pad was `60.525 mm` from the target plane at the nearest first-contact frame. O11 is not an exact-state pair with O5 or lease-03; no offset causality or global physical impossibility claim. See [`docs/notes/o11_native_alignment_diagnosis.md`](docs/notes/o11_native_alignment_diagnosis.md). |
 | **O12 — saved-data consolidation/preflight** | **PASS / DIAGNOSTIC-ONLY; ROADMAP MODIFY** | [`docs/notes/o12_non_rl_consolidation.md`](docs/notes/o12_non_rl_consolidation.md) reconciles O5, `contact_hold_integral_01`, adapter-02, lease-03 and O11 identities, classifies O1–O11 artifacts, and compares saved tracking versus estimator error. Receipt records zero physics/native/solver/scorer/hardware operations. It does not alter gates, scorer, controller or authority. |
 | **O13 — isolated free-flight tracking candidate** | **ZERO-PHYSICS PASS / NATIVE PENDING** | [`docs/notes/o13_free_flight_tracking_replay.md`](docs/notes/o13_free_flight_tracking_replay.md) compares 796 O11/O5 command-side ticks, replays O11 and the O7 endpoint-cap estimator/reference prefixes through default-off and opt-in trackers, and preserves the O7 baseline missing-field block. Candidate rate/motor bounds and command timing pass in software; actual truth residual improvement remains UNKNOWN until one fresh native registration. |
+| **O14 — fresh native validation** | **HARNESS DEFECT / NATIVE NOT RUN** | Fresh registration and zero-physics preflight passed. The one launch attempt stopped before PX4 creation on registered CPU affinity `[4,6]` versus host `[0..15]`. No contact, recovery, residual or Q-phase outcome exists, and no retry was made. |
+| **O15 — affinity-pinned native validation** | **HARNESS DEFECT / NATIVE STOPPED** | Fresh registration and preflight passed. One `taskset -c 4,6` native launch reached `16.024 s` and stopped on private runner `KeyError: 'start_s'` before 17 s. Contact, recovery, residual and Q-phase results are unavailable. |
 
 No row above means hardware qualification or shared deployment authority.
 
@@ -367,12 +404,37 @@ prefix used 780 rows (536 through `19.140 s`). Maximum bias was `0.03661` and
 was `1.14 ms`. The O7 baseline branch has zero saved estimator/reference
 command rows and remains explicitly `BLOCKED_MISSING_COMMAND_SIDE_ESTIMATOR_FIELDS`.
 
+After the O14 handoff hardening, `py_compile` and `git diff --check` pass and
+the full Non-RL suite is **782 passed / 2 existing warnings**.
+
 These are **ZERO-PHYSICS / diagnostic-only** results:
 `physics_steps=0`, `native_launches=0`, `solver_calls=0`, `scorer_calls=0`,
 `hardware_operations=0`, `truth_for_control=false`, `formal_authority=false`.
 The historical O11 `43.637 mm` actual residual is unchanged; the candidate is
 **isolated and ready for one fresh native validation**, but is not a native
 GO and is not promoted to shared/default behavior.
+
+### 5.0.9 O14 fresh native registration and harness stop
+
+O14 registration and preflight are retained under
+`components/rm27_non_rl/.agents/runs/o14_free_flight_native_01/`. The fresh
+source snapshot records the O11 scene SHA
+`637dfcb15f4babe8921bbf8075f23adf5c00bb51a754fbf41777d1a521b55904`, PX4
+binary SHA
+`6845f0c319b2e6006ba7fb7a0f75be865555137ef268156c108ad23ce0c2ee1c`,
+`flow_no_mag`, `rm27.contact_outcome.v1`, unchanged gates, and the O10
+`+8.5 mm` parent branch. The only candidate setting is
+`free_flight_tracking_feedback={gain_per_s3:8.0, limit_m_s2:0.12, max_gap_s:0.10}`.
+
+**CONFIRMED:** zero-physics preflight passed. **CONFIRMED:** the single launch
+attempt stopped before creating a PX4 process because the registration required
+CPU affinity `[4,6]`, while this host exposed `[0..15]`. The saved
+`launch_record.json` marks `HARNESS_DEFECT`, `native_launches=0`,
+`physics_steps=0`, `truth_for_control=false`, and `formal_authority=false`.
+No residual/contact/Q-phase result exists. Q_contact, Q_clearance,
+Q_separation, Q_stable, Q_complete, continuation and two-second hold are
+**NOT_RUN / UNKNOWN**, not failures of the controller. The stop rule forbids a
+retry in this registration.
 
 ### 5.1 Lease-03 retained failure
 
@@ -766,11 +828,52 @@ Preserve all raw traces, registrations, executed source snapshots, model/config 
 
 ## 11. Remaining work / next review decision
 
-O5 is a private complete-action PASS; O6 closes the previous causal-audit checkpoint, and O7 shows that the newly attempted exact-state pair was not isolated. O8/O9 reject terminal-only shortcuts, while O10 supplies one software-qualified joint parent/terminal candidate on the recorded prefix. O11 then fails natively at a wrong-surface collision and its offline alignment shows a large position/pad residual before contact. O12 confirms that this divergence is a free-flight tracking/reference or handoff signal in saved data, but not an isolated single cause. O13 isolates a default-off estimator-error feedback candidate and verifies command-side bounds with zero physics, but cannot claim actual residual improvement. The full goal remains open, and neither the endpoint-cap, `+8.5 mm`, nor O13 candidate is shown to cause a native improvement.
+The M19 endpoint patch is a private software candidate. The next continuation question is how to bound the observed estimate-to-actual position discrepancy using independent position information. Replay evidence admits the preview boundary correction. Physical target hold and independent-start performance remain open. M19 has consumed nine of 27 native allocations, with confirmation and perception evaluation still NOT_RUN.
 
-1. Use the O12/O13 result to prioritize closed-loop free-flight tracking/estimation and independent-start alignment before local offset/timing tuning. If the O13 candidate is selected for validation, create a new registration, private source snapshot and budget with the candidate explicitly enabled; do not reuse lease-03, O5, O7, O8 or O11 budgets, and do not call a new trial a causal pair unless prefix, estimator source, model, clock and scorer are matched. Keep the O10 zero-physics result separate from any native contact/recovery result.
+1. Align an independent position observation to the registered plate frame and PX4 sample clock and check the persistent position error before selecting a correction. In parallel, use the three pre-contact failure traces to study entry tracking reserve, terminal feasibility and requested-rate headroom. Refer to active PLAN §0 for the next registration and budget decision.
 2. Keep contact, clearance, separation, stable recovery, continuation and two-second hold as separate verdicts. Preserve incidental aircraft-part contacts as diagnostic under `rm27.contact_outcome.v1` and retain legacy scorer identities.
 3. Keep `formal_authority=false`, `truth_for_control=false`, no hardware authority, no RL coupling and the default-off production seam until a separately reviewed authority decision exists.
 4. Continue N1-B complete-query/independent-source validation, visual reacquisition and calibrated real sensing under their own registrations and budgets.
 
 No remaining step authorizes hardware operation, firmware flashing, real parameter writes, RL training, hidden Ground Truth control, commits, pushes or publication. Preserve every raw trace, registration, executed source snapshot, model/config hash and failure log.
+
+
+## Latest body visualization
+
+The −45°/0.35 m/s development flight is available as a dual-view recorded-pose
+MP4/GIF under `.agents/runs/m19_multidirection_01/angle_-45_speed_0.35/visualization/`.
+The 142 g historical simulation model and original scene are rendered at
+approximately half speed. Receipt includes source hashes and zero physics
+steps. Qualified contact, separation and stable recovery passed, while the
+continuation goal hold remained incomplete.
+
+
+Playback correction for the latest body visualization uses H.264 baseline
+MP4 with faststart and a VP8 WebM alternative for VS Code/browser preview.
+Both files passed complete FFmpeg decode checks. The encoder now writes these
+formats. Direct VS Code preview on the user's two computers awaits confirmation.
+
+## 12. Complete task flow and visual integration note (2026-12-09)
+
+The detailed stage-by-stage implementation map is in
+[`docs/notes/non_rl_complete_task_flow.md`](docs/notes/non_rl_complete_task_flow.md).
+It follows one complete M19 native case from initialization, 4 s moving-entry
+lead-in and yaw schedule, normal approach, state-conditioned terminal query,
+terminal adoption, contact, separation, attitude/velocity recovery, position
+hold and continuation. It identifies the runtime and runner modules for each
+stage and keeps the PX4 SITL low-level boundary explicit.
+
+Current visual integration status remains **PLANNING / NOT_RUN**. The native
+controller uses PX4 estimator/telemetry during flight. Truth is retained for
+offline scoring and rendering. A future visual path should provide timestamped
+plate pose, plate normal, valid contact region, quality/covariance and stale or
+lost state through the estimator/target-observation interface. It must first be
+validated with replayed delayed/noisy observations, then estimator-closed-loop
+SITL, then a separately reviewed hardware sequence. No visual sensor chain,
+real-flight contact or hardware authority is claimed by M19.
+
+The current nine-case M19 matrix (`-45/0/+45` degrees × `0.20/0.35/0.50`
+m/s) is development coverage only. Six cases passed canonical contact,
+separation and stable recovery. Confirmation and perception-stress cases were
+NOT_RUN, continuation/hold remained incomplete for the whole development
+family, and arbitrary-position or arbitrary-speed generalization is UNKNOWN.

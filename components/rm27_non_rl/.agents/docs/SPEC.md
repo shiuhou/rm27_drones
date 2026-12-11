@@ -256,3 +256,19 @@ stable flight is subsequently observed. Report diagnostic recovery separately;
 retain all other stopping conditions and a finite diagnostic speed/time budget.
 The configured 0.95 m/s is an experiment envelope, not a physical speed limit or
 a demonstrated boundary of recoverability.
+
+
+## Approved multidirectional programme (2026-12-09)
+
+Study front-side entries within ±45 degrees of the horizontal outward plate
+normal. Initial roll/pitch are within ±5 degrees for this experimental profile,
+with yaw initially along travel and then selected by the strategy. The
+planner selects braking, attitude transition and finite-region contact from
+current estimated vehicle/plate states. Use the registered 27.5-degree plate
+and outcome-v1 semantics. Report contact duration and repeat contacts.
+
+The first hardware milestone remains qualified first contact with separately
+reviewed post-contact handling. Simulation continues to assess separation and
+stable recovery. The 4 cm continuation and 10 mm/2 s hold remain separately
+reported historical capabilities. Current aircraft mass and geometry require
+a source-identified 160 g model before hardware migration evidence.
