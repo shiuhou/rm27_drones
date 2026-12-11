@@ -1,0 +1,11 @@
+{
+  "catalog_date": "2026-12-02",
+  "source": "user-supplied attachment",
+  "archive": "RK3576_OS04A10_RM27_reference_20261202.zip",
+  "bytes": 81574,
+  "sha256": "d6d69d0b527468fc4baa1aa733b6fb484556e86ad9dff3e321533736049cfac2",
+  "archive_entries": 24,
+  "verified_internal_manifest_entries": 23,
+  "original_preserved": true,
+  "scope": "historical reference; no RK3576 BSP or camera pinout; not current calibration or acceptance"
+}

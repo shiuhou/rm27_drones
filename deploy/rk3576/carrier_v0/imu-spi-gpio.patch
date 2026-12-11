@@ -1,0 +1,104 @@
+--- a/rm27_imu_gpio_spi.c
++++ b/rm27_imu_gpio_spi.c
+@@ -9,6 +9,7 @@
+ #include <linux/module.h>
+ #include <linux/platform_device.h>
+ #include <linux/gpio/consumer.h>
++#include <linux/gpio/machine.h>
+ #include <linux/of.h>
+ #include <linux/of_device.h>
+ 
+@@ -29,6 +30,8 @@
+  *
+  * spi->master->dev.driver_data ... points to spi_gpio->bitbang
+  */
++
++static struct spi_device *rm27_child;
+ 
+ struct spi_gpio {
+ 	struct spi_bitbang		bitbang;
+@@ -64,7 +67,7 @@
+  */
+ 
+ #ifndef DRIVER_NAME
+-#define DRIVER_NAME	"spi_gpio"
++#define DRIVER_NAME	"rm27_spi_gpio"
+ 
+ #define GENERIC_BITBANG	/* vs tight inlines */
+ 
+@@ -455,7 +458,17 @@
+ 	if (status)
+ 		return status;
+ 
+-	return devm_spi_register_master(&pdev->dev, master);
++	status = devm_spi_register_master(&pdev->dev, master);
++	if (!status) {
++		struct spi_board_info info = {
++			.modalias = "rm27-icm45686", .max_speed_hz = 1000000,
++			.bus_num = 88, .chip_select = 0, .mode = SPI_MODE_3,
++		};
++		rm27_child = spi_new_device(master, &info);
++		if (!rm27_child)
++			return -ENODEV;
++	}
++	return status;
+ }
+ 
+ MODULE_ALIAS("platform:" DRIVER_NAME);
+@@ -463,11 +476,54 @@
+ static struct platform_driver spi_gpio_driver = {
+ 	.driver = {
+ 		.name	= DRIVER_NAME,
+-		.of_match_table = of_match_ptr(spi_gpio_dt_ids),
++
+ 	},
+ 	.probe		= spi_gpio_probe,
+ };
+-module_platform_driver(spi_gpio_driver);
++/* RM27 V0: temporary runtime-only bus; never touches INT1 GPIO2_D7. */
++static struct platform_device *rm27_platform;
++static struct gpiod_lookup_table rm27_lookup = {
++	.dev_id = "rm27_spi_gpio.88",
++	.table = {
++		GPIO_LOOKUP("gpio3", 0, "sck", GPIO_ACTIVE_HIGH),
++		GPIO_LOOKUP("gpio3", 1, "mosi", GPIO_ACTIVE_HIGH),
++		GPIO_LOOKUP("gpio3", 2, "miso", GPIO_ACTIVE_HIGH),
++		GPIO_LOOKUP_IDX("gpio3", 3, "cs", 0, GPIO_ACTIVE_HIGH),
++		{ },
++	},
++};
++static int __init rm27_init(void)
++{
++	int ret;
++	struct spi_gpio_platform_data pdata = { .num_chipselect = 1 };
++	gpiod_add_lookup_table(&rm27_lookup);
++	ret = platform_driver_register(&spi_gpio_driver);
++	if (ret)
++		goto lookup;
++	rm27_platform = platform_device_register_data(NULL, DRIVER_NAME, 88,
++						     &pdata, sizeof(pdata));
++	if (IS_ERR(rm27_platform)) {
++		ret = PTR_ERR(rm27_platform);
++		goto driver;
++	}
++	if (rm27_child)
++		return 0;
++	ret = -ENODEV;
++	platform_device_unregister(rm27_platform);
++ driver:
++	platform_driver_unregister(&spi_gpio_driver);
++ lookup:
++	gpiod_remove_lookup_table(&rm27_lookup);
++	return ret;
++}
++static void __exit rm27_exit(void)
++{
++	platform_device_unregister(rm27_platform);
++	platform_driver_unregister(&spi_gpio_driver);
++	gpiod_remove_lookup_table(&rm27_lookup);
++}
++module_init(rm27_init);
++module_exit(rm27_exit);
+ 
+ MODULE_DESCRIPTION("SPI master driver using generic bitbanged GPIO ");
+ MODULE_AUTHOR("David Brownell");

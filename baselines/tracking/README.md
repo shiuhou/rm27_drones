@@ -5,8 +5,7 @@
 This line owns image acquisition/replay, green-marker detection/tracking and
 target observations for RK3576. Plate-relative geometry remains a separately
 qualified capability. It produces observations; PX4 or the mission decides how
-those observations may be used for control. Root dart-interception studies are
-independent historical experiments, not the current season's required task.
+those observations may be used for control.
 
 ## Current implementation
 
@@ -20,20 +19,16 @@ independent historical experiments, not the current season's required task.
   `components/rm27_drone_px4/`; it is not the current RK3576 Tracking entry.
   M3C, MaixCAM2/MaixCDK and AXMODEL platform work, including later author
   updates, is [historical material](../../docs/LEGACY_COMPONENTS.md).
-- Root guidance and experiment code: `rm27/experiments/dart_interception/`
-  and `research/Darts/`.
 - Root perception adapters: `rm27/perception/vision/`.
 
 ## Historical M3C and root experiment configuration, checks and evidence
 
 - Tracking configurations: `rm27/perception/vision/rm27_tracking_m3c/config/`
-  and root `configs/dart_interception.json`,
-  `configs/isolated_red_dart.json`.
+  and root `configs/isolated_red_dart.json`.
 - Tracking checks: `rm27/perception/vision/rm27_tracking_m3c/tests/` and
-  root `tests/test_dart_interception.py`, `tests/test_isolated_red_dart.py`.
+  root `tests/test_isolated_red_dart.py`.
 - Evidence: the Tracking repo's local `reports/`, `recordings/` and
-  `artifacts/` inputs when available, plus root `docs/DART_INTERCEPTION.md`,
-  `docs/ISOLATED_RED_DART.md` and matching root artifacts.
+  `artifacts/` inputs when available.
 
 ## Verified and unresolved
 
