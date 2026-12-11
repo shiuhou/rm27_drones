@@ -1,0 +1,12 @@
+--- a/drivers/media/i2c/os04a10.c
++++ b/drivers/media/i2c/os04a10.c
+@@ -2157,6 +2157,9 @@
+ 			goto unlock_and_return;
+ 		}
+ 
++		/* An already-active device may return a positive success value. */
++		ret = 0;
++
+ 		if (!os04a10->is_thunderboot) {
+ 			ret |= os04a10_write_reg(os04a10->client,
+ 						 OS04A10_SOFTWARE_RESET_REG,

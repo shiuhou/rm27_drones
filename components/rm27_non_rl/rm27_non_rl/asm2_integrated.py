@@ -165,6 +165,10 @@ class FlightRuntime:
         self.recovery_controller = config.get('recovery_controller', 'feedback')
         if self.recovery_controller not in ('feedback', 'approach_tracker'):
             raise ValueError('UNKNOWN_RECOVERY_CONTROLLER')
+        self.direct_event_recovery = config.get('direct_event_recovery', False)
+        if not isinstance(self.direct_event_recovery, bool) or (
+                self.direct_event_recovery and self.recovery_controller != 'approach_tracker'):
+            raise ValueError('DIRECT_EVENT_RECOVERY_REQUIRES_APPROACH_TRACKER')
         if self.recovery_controller == 'approach_tracker' and not all(config.get(name) for name in (
                 'scheduled_separation', 'incremental_clearance_recovery', 'recovery_motor_lead')):
             raise ValueError('DIRECT_TRACKER_REQUIRES_SCHEDULED_INCREMENTAL_MOTOR_RECOVERY')
@@ -258,7 +262,10 @@ class FlightRuntime:
 
     def guided_command(self, measured, guided, now):
         activation_before = self.tracker.expected_activation.copy()
-        action, motors, diagnostic = self.tracker.command(measured, guided, now)
+        tracking_bias = self.tracker.free_flight_tracking_bias(measured, guided, now)
+        action, motors, diagnostic = self.tracker.command(
+            measured, guided, now,
+            **({} if tracking_bias is None else dict(force_bias_m_s2=tracking_bias)))
         if self.config.get('green_guidance') and now < self.guidance.started+.12:
             from .green_guidance import straight_rates
             from rm27_contact_physics.teacher_interface import apply_proxy
@@ -273,6 +280,16 @@ class FlightRuntime:
             self.tracker.expected_activation = (self.tracker.activation_decay*activation_before+
                 (1.-self.tracker.activation_decay)*motors)
         return action, motors, diagnostic
+
+    def _set_phase(self, phase):
+        """Advance the phase and clear opt-in free-flight feedback at handoff."""
+        if phase != self.phase and phase in {
+                'MODEL_NORMAL_RELEASE_WAIT_TRANSLATION', 'SCHEDULED_SEPARATION_UNCONFIRMED',
+                'SEPARATION', 'ATTITUDE_STABILIZATION', 'VELOCITY_RECOVERY',
+                'POSITION_HOLD', 'ATTITUDE_ONLY_TRANSLATION_UNAVAILABLE',
+                'POST_RECOVERY_CONTINUATION'}:
+            self.tracker.reset_free_flight_feedback()
+        self.phase = phase
 
     def receive(self, packets):
         for packet in packets:
@@ -366,7 +383,15 @@ class FlightRuntime:
         if not valid_attitude:
             raise RuntimeError('ATTITUDE_ESTIMATE_UNAVAILABLE')
         if self.recovery_controller == 'approach_tracker' and self.event is not None:
-            raise RuntimeError('DIRECT_TRACKER_EVENT_BRANCH_NOT_QUALIFIED')
+            if not self.direct_event_recovery:
+                raise RuntimeError('DIRECT_TRACKER_EVENT_BRANCH_NOT_QUALIFIED')
+            if self.scheduled_release_since is None:
+                # A new event-triggered entry, not an already qualified
+                # scheduled-reference splice. Preserve tracker/actuator history.
+                self.scheduled_release_since = now
+                self.release_effective_s = self.event['value']['upper_s']
+                self.release_initial_velocity = None
+                self.trigger_kind = 'SYNTHETIC_IMU_EVENT_CONFIGURED_DIRECT_RECOVERY'
         release_clock = self.config.get('scheduled_release_reference', 'time_s')
         if release_clock not in ('time_s', 'earliest_window_s'):
             raise ValueError('Unknown reference release clock')
@@ -396,7 +421,8 @@ class FlightRuntime:
                 # release acceleration and cannot simply take precedence.
                 release = scheduled_recovery_reference(measured, self.normal, .025,
                     measured.velocity, self.config.get('separation_normal_accel_m_s2', 1.2))
-                if not self.scheduled_event_splice_checked:
+                event_entry = self.trigger_kind == 'SYNTHETIC_IMU_EVENT_CONFIGURED_DIRECT_RECOVERY'
+                if not event_entry and not self.scheduled_event_splice_checked:
                     old = self.last_scheduled_reference_offsets
                     if (not incremental or old is None or self.recovery_blend_weight != 0.
                             or self.scheduled_leveling_started or self.leveling_since is not None):
@@ -425,13 +451,14 @@ class FlightRuntime:
                     target_schedule_reference_s=self.release_effective_s,
                     velocity_initialization_elapsed_s=(None if anchor is None else
                         now-event_initialization['anchor_adoption_s']),
-                    same_state_reference_splice_passed=True)
+                    same_state_reference_splice_passed=None if event_entry else True,
+                    entry_kind='NEW_EVENT_INTERRUPTION' if event_entry else 'CHECKED_SCHEDULED_SPLICE')
                 if anchor is None:
                     # Explicit bounded model release, with translation feedback
                     # cancelled. This is neither a zero-velocity observation nor
                     # a geometry/exit certificate.
                     desired = release
-                    self.phase = 'MODEL_NORMAL_RELEASE_WAIT_TRANSLATION'
+                    self._set_phase('MODEL_NORMAL_RELEASE_WAIT_TRANSLATION')
                     diagnostic['incremental_leveling'] = dict(blend_weight=0.,
                         admissible_rotation=False, normal_release_fallback=True,
                         source='POST_EVENT_RAW_TRANSLATION_PENDING_NOT_CLEARANCE_PROOF')
@@ -467,19 +494,19 @@ class FlightRuntime:
                         initialization_elapsed=(None if event_initialization is None else
                             now-event_initialization['anchor_adoption_s']),
                         retreat_speed_m_s=self.scheduled_retreat_speed)
-                self.phase = 'SCHEDULED_SEPARATION_UNCONFIRMED' if self.event is None else 'SEPARATION'
+                self._set_phase('SCHEDULED_SEPARATION_UNCONFIRMED' if self.event is None else 'SEPARATION')
                 if elapsed >= .09 and (not incremental or self.recovery_blend_weight >= 1.):
-                    self.phase = 'ATTITUDE_STABILIZATION'
+                    self._set_phase('ATTITUDE_STABILIZATION')
                     if measured.rotation[2, 2] > np.cos(np.deg2rad(10)):
-                        self.phase = 'VELOCITY_RECOVERY'
+                        self._set_phase('VELOCITY_RECOVERY')
                 if elapsed > 1.2 and np.linalg.norm(measured.velocity) < .15:
                     if self.hold_position is None:
                         self.hold_position = measured.position.copy()
                     if any(mode.value == 'POSITION_HOLD' for mode in decision.recovery_modes):
-                        self.phase = 'POSITION_HOLD'
+                        self._set_phase('POSITION_HOLD')
                         desired = (self.hold_position, np.zeros(3), np.zeros(3), np.zeros(3))
             elif not pending_event_anchor:
-                self.phase = 'ATTITUDE_ONLY_TRANSLATION_UNAVAILABLE'
+                self._set_phase('ATTITUDE_ONLY_TRANSLATION_UNAVAILABLE')
                 desired = (measured.position, measured.velocity, np.zeros(3), np.zeros(3))
             analytic_continuation = None
             continuation_began = time.perf_counter()
@@ -493,7 +520,7 @@ class FlightRuntime:
                     getattr(self.guidance, 'strict_clearance', self.continuation_clearance))
                 diagnostic['continuation'] = self.continuation.diagnostic
                 if analytic_continuation is not None:
-                    self.phase = 'POST_RECOVERY_CONTINUATION'
+                    self._set_phase('POST_RECOVERY_CONTINUATION')
                     desired = analytic_continuation.at(now)
                     if before is not analytic_continuation:
                         diagnostic['continuation_reference'] = reference_record(
@@ -517,20 +544,24 @@ class FlightRuntime:
                 desired[2].copy(), desired[3].copy())
             self.scheduled_leveling_started |= self.recovery_blend_weight > 0.
             if self.recovery_controller == 'approach_tracker':
-                if not all(channel['valid'] for channel in estimate['channels'].values()):
+                provisional = self.direct_event_recovery and pending_event_anchor
+                if provisional and not np.isfinite(np.r_[measured.position, measured.velocity]).all():
+                    raise RuntimeError('DIRECT_TRACKER_FINITE_CONTEXT_REQUIRED')
+                if not provisional and not all(channel['valid'] for channel in estimate['channels'].values()):
                     raise RuntimeError('DIRECT_TRACKER_VALID_ESTIMATE_REQUIRED')
                 bias = (self.continuation.feedback_bias(measured)
                         if analytic_continuation is not None else None)
                 action, motors, clipped = self.tracker.command(
                     measured, (analytic_continuation if analytic_continuation is not None
                                else LocalRecoveryReference(now, desired)), now,
-                    translation_gains=(self.continuation.tracking_gains(now)
+                    translation_gains=((0., 0.) if provisional else self.continuation.tracking_gains(now)
                                        if analytic_continuation is not None else (6., 4.)),
                     **({} if bias is None else dict(force_bias_m_s2=bias)))
                 if analytic_continuation is not None and bias is not None:
                     self.continuation.last_command_clipped = clipped
                 diagnostic['direct_recovery_tracker'] = dict(
                     clipped=clipped, reference_rate_limited=self.tracker.rate_limited,
+                    translation_feedback='DISABLED_PENDING_POST_EVENT_CAPTURE' if provisional else 'VALID_ESTIMATE',
                     reference_kind=('ANALYTIC_BOUNDED_CONTINUATION' if analytic_continuation is not None
                                     else 'CURRENT_CLEARANCE_SELECTED_LOCAL_TAYLOR_NOT_GLOBAL_PATH'))
                 diagnostic['recovery_motor_lead'] = dict(clipped=clipped,
@@ -571,21 +602,21 @@ class FlightRuntime:
                 self.recovery.observe(anchor_state, measurement_time_s=external['acquisition_s'],
                     delivery_time_s=external['delivery_s'], source=external['source'])
                 desired = self.recovery.reference(measured)
-                self.phase = 'SEPARATION'
+                self._set_phase('SEPARATION')
                 elapsed = now-self.event['value']['upper_s']
                 if elapsed >= .09:
-                    self.phase = 'ATTITUDE_STABILIZATION'
+                    self._set_phase('ATTITUDE_STABILIZATION')
                 if elapsed >= .09 and measured.rotation[2, 2] > np.cos(np.deg2rad(10)):
-                    self.phase = 'VELOCITY_RECOVERY'
+                    self._set_phase('VELOCITY_RECOVERY')
                 if self.phase == 'VELOCITY_RECOVERY' and np.linalg.norm(measured.velocity) < .15 and elapsed > 1.2:
                     if self.hold_position is None:
                         self.hold_position = measured.position.copy()
-                    self.phase = 'POSITION_HOLD'
+                    self._set_phase('POSITION_HOLD')
                     desired = (self.hold_position, np.zeros(3), np.zeros(3), np.zeros(3))
             else:
                 if now-self.event['value']['upper_s'] > .05:
                     raise RuntimeError('POST_IMPACT_TRANSLATION_UNAVAILABLE')
-                self.phase = 'MODEL_NORMAL_RELEASE_WAIT_TRANSLATION'
+                self._set_phase('MODEL_NORMAL_RELEASE_WAIT_TRANSLATION')
                 desired = (measured.position, measured.velocity,
                            self.normal*(9.81*self.normal[2]+1.2)-[0., 0., 9.81], np.zeros(3))
             action, _ = feedback(measured, desired, self.metadata['mass_kg'],
@@ -611,6 +642,7 @@ class FlightRuntime:
             if previous_guide is not guided:
                 diagnostic['adopted_reference'] = dict(kind=self.guidance.kind, **reference_record(guided))
             if self.guidance.terminal:
+                self.tracker.reset_free_flight_feedback()
                 self.reference = guided
                 self.tracker.normal_feedback_active = True
                 self.first_plan = now
@@ -627,7 +659,7 @@ class FlightRuntime:
                 self.handover = Reference(Septic((measured.position, measured.velocity, zeros, zeros),
                     (goal_position, goal_velocity, zeros, zeros), 1.5), now)
             if now < self.handover.end:
-                self.phase = 'HANDOVER'
+                self._set_phase('HANDOVER')
                 action, motors, _ = self.tracker.command(measured, self.handover, now)
                 return action, motors, diagnostic
             if self.reference is None:
@@ -635,6 +667,7 @@ class FlightRuntime:
                 if self.reference is None:
                     raise RuntimeError('INITIAL_REFERENCE_INFEASIBLE')
                 self.tracker.normal_feedback_active = True
+                self.tracker.reset_free_flight_feedback()
                 self.first_plan = now
                 diagnostic['adopted_reference'] = dict(kind='INITIAL', **reference_record(self.reference))
                 self.next_plan = now+.2
@@ -659,6 +692,7 @@ class FlightRuntime:
                 reason = self.pending_contract.invalid_reason(now=now,parent=self.reference.start,
                     epoch=estimate['epoch_id'],valid=valid_attitude and valid_translation)
             if reason is None:
+                self.tracker.reset_free_flight_feedback()
                 self.reference = self.pending_reference
                 self.replans[-1].update(status='APPLIED', actual_application_s=now)
                 diagnostic['adopted_reference'] = dict(kind='REPLACEMENT', **reference_record(self.reference))
@@ -770,7 +804,7 @@ class FlightRuntime:
             self.next_plan = now+.2
         if now > self.reference.end+.075:
             raise RuntimeError('CONTACT_EVENT_NOT_OBSERVED')
-        self.phase = 'APPROACH'
+        self._set_phase('APPROACH')
         action, motors, _ = self.tracker.command(measured, self.reference, now)
         if self.guidance is not None:
             self.guidance.last_command = motors.copy()
@@ -874,7 +908,7 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
     native_tick = 0
     no_contact_intervals = 0
     started = time.perf_counter()
-    trace, contacts, states, commands = [], [], [plant.snapshot()], [np.zeros(4)]
+    trace, contacts, contact_intervals, states, commands = [], [], [], [plant.snapshot()], [np.zeros(4)]
     phases = ['ALIGNMENT_FLIGHT']
     runtime_wall_s = native_wall_s = 0.
     first, forbidden, separation, stable_since = None, None, None, None
@@ -929,7 +963,7 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
         if runtime.tracker.normal_feedback_gains is not None:
             trace[-1]['terminal_normal_feedback_active'] = runtime.tracker.normal_feedback_active
         interval = dict(start_s=now, end_s=now, intended_end_s=now+config['control_dt_s'],
-            completed_steps=0, finite=True,
+            completed_steps=0, finite=True, active_contact=False,
             speed_max_m_s=float(np.linalg.norm(truth.velocity)),
             tilt_max_deg=float(np.rad2deg(np.arccos(np.clip(truth.rotation[2, 2], -1., 1.)))),
             rate_max_rad_s=float(np.linalg.norm(truth.omega_body)), height_min_m=float(truth.position[2]))
@@ -946,15 +980,17 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
             if records:
                 entry = dict(time_s=float(plant.data.time), interval_start_s=before.timestamp, records=records)
                 contacts.append(entry)
+                interval['active_contact'] = True
                 if first is None:
                     first = dict(**entry, qualified=(runtime.phase == 'APPROACH' and
-                                 not any(record['rejected'] for record in records)),
+                                 scorer.policy.qualified(records)),
                                  pre_contact_height_m=float(before.position[2]))
                 elif last_contact is not None and truth.timestamp-last_contact > .03:
                     secondary = True
                 if any('WRONG_AIRCRAFT_GEOM' in record['rejected'] or 'WRONG_SURFACE' in record['rejected'] for record in records):
-                    forbidden = forbidden or entry
                     secondary = True
+                if scorer.policy.forbidden(records):
+                    forbidden = forbidden or entry
                 last_contact = truth.timestamp
             speed = float(np.linalg.norm(truth.velocity))
             tilt = float(np.rad2deg(np.arccos(np.clip(truth.rotation[2, 2], -1., 1.))))
@@ -968,6 +1004,11 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
             finite = bool(np.isfinite(np.r_[plant.data.qpos, plant.data.qvel,
                                            plant.data.act, plant.data.ctrl]).all())
             interval['finite'] &= finite
+            # One row per completed native step.  This is the lossless
+            # evaluator-side stream; it is never delivered to the controller.
+            contact_intervals.append(scorer.interval_stream_row(
+                plant.data, before, truth, records, finite=finite,
+                compute_target_clearance=bool(records)))
             speed_stop = speed_observation.observe(truth.timestamp, truth.velocity)
             if (not finite
                     or speed_stop or tilt > config['maximum_tilt_deg']
@@ -1013,7 +1054,19 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
             stable = (separation is not None and not secondary and tilt <= config['recovery_tilt_deg']
                       and rate <= config['recovery_rate_rad_s'] and speed <= config['recovery_speed_m_s']
                       and truth.position[2] >= first['pre_contact_height_m']-config['recovery_altitude_loss_m'])
-            stable_since = (truth.timestamp if stable_since is None else stable_since) if stable else None
+            stable_start = truth.timestamp
+            if scorer.policy.outcome_based:
+                stable = (separation is not None and interval['start_s'] >= separation-1e-9
+                    and not scorer.policy.blocks_recovery(forbidden, secondary)
+                    and scorer.policy.contact_free_window(interval, last_contact)
+                    and gap >= config['separation_m']
+                    and interval['finite'] and all(interval['held_estimate_valid_through_end'].values())
+                    and interval['tilt_max_deg'] <= config['recovery_tilt_deg']
+                    and interval['rate_max_rad_s'] <= config['recovery_rate_rad_s']
+                    and interval['speed_max_m_s'] <= config['recovery_speed_m_s']
+                    and interval['height_min_m'] >= first['pre_contact_height_m']-config['recovery_altitude_loss_m'])
+                stable_start = interval['start_s']
+            stable_since = (stable_start if stable_since is None else stable_since) if stable else None
             if stable_since is not None and truth.timestamp-stable_since >= config['recovery_hold_s']:
                 recovered = stable_since-first['time_s'] <= config['recovery_deadline_s']
                 legacy.latch(stable_since, truth.timestamp, speed_observation.qualify_recovery(recovered))
@@ -1024,13 +1077,14 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
                 break
         if runtime.continuation is not None and legacy.end is not None:
             extension = runtime.continuation
-            if forbidden or secondary:
+            if scorer.policy.blocks_recovery(forbidden, secondary):
                 failure = 'CONTINUATION_CONTACT_SAFETY'
                 break
             if extension.reference is not None:
                 gap = float((truth.position-scorer.center) @ scorer.normal-scorer.pad_height)
                 motion_end = extension.reference.start+extension.duration
-                stable = (interval['start_s'] >= motion_end-1e-9
+                stable = ((not scorer.policy.outcome_based or scorer.policy.contact_free_window(interval, last_contact))
+                    and interval['start_s'] >= motion_end-1e-9
                     and interval['finite'] and all(interval['held_estimate_valid_through_end'].values())
                     and interval['tilt_max_deg'] <= config['recovery_tilt_deg']
                     and interval['rate_max_rad_s'] <= config['recovery_rate_rad_s']
@@ -1056,6 +1110,10 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
             for record in records:
                 stream.write(json.dumps(record, default=lambda value: value.value)+'\n')
     native.write_json(output/'contacts.json', contacts)
+    contact_stream_path = output/'contact_intervals.jsonl.gz'
+    with gzip.open(contact_stream_path, 'wt') as stream:
+        for row in contact_intervals:
+            stream.write(json.dumps(row, allow_nan=False) + '\n')
     observed_recovery = recovered
     recovered = speed_observation.qualify_recovery(recovered)
     diagnostic_stop = failure or ('RECOVERY_OBSERVED' if observed_recovery else
@@ -1063,13 +1121,15 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
     if speed_observation.first_violation is not None:
         failure = 'FLIGHT_ENVELOPE'
         safe_abort = False
-    result = dict(case=case, method=method, alignment=runtime.alignment, first_contact=first,
+    result = dict(contact_outcome_profile=scorer.policy.profile,
+        contact_safety_blocked=scorer.policy.blocks_recovery(forbidden, secondary),
+        case=case, method=method, alignment=runtime.alignment, first_contact=first,
         recovery_trigger_kind=runtime.trigger_kind, scheduled_release_since_s=runtime.scheduled_release_since,
         qualified_contact=bool(first and first['qualified']), forbidden=forbidden, secondary_contact=secondary,
         separated=separation is not None, separated_at_s=separation, stable_since_s=stable_since,
         recovered=recovered, joint_success=bool(first and first['qualified'] and recovered
             and (runtime.continuation is None or _extended_joint_success(True, recovered, continuation_success, failure,
-                                                        forbidden, secondary))),
+                                                        forbidden, scorer.policy.blocks_recovery(forbidden, secondary)))),
         final_contact_preview=None if runtime.reference is None else runtime.reference.contact_preview,
         safe_abort=safe_abort,
         guidance_events=[] if runtime.guidance is None else runtime.guidance.events,
@@ -1087,13 +1147,26 @@ def run(output, *, case, method='online', initialize=True, config_path=None, cop
             complete=abs(native_tick*model.opt.timestep-plant.data.time)<1e-8,
             method='EVERY_COMPLETED_NATIVE_STEP_ACTIVE_COMPRESSIVE_CONTACT_PREDICATE',
             continuous_geometric_margin='NOT_CERTIFIED'),
+        contact_interval_stream=dict(
+            path='contact_intervals.jsonl.gz', count=len(contact_intervals),
+            sha256=native.digest(contact_stream_path),
+            start_s=(contact_intervals[0]['interval_start_s'] if contact_intervals else None),
+            end_s=(contact_intervals[-1]['interval_end_s'] if contact_intervals else None),
+            timestep_s=float(model.opt.timestep),
+            complete=bool(contact_intervals) and len(contact_intervals) == native_tick,
+            frame_id='RM27_NWU_FLU', clock_id='MUJOCO_NATIVE_LOCKSTEP',
+            model_sha256=provenance['compiled_sha256'],
+            geometry_sha256=provenance['compiled_sha256'],
+            clearance_scope='ALL_REGISTERED_COLLISION_GEOMETRY',
+            clearance_metric='CONTINUOUS_NATIVE_COLLISION_PREDICATE',
+            collision_filter_profile='MUJOCO_REGISTERED_GEOMS_CONTYPE_CONAFFINITY',
+            target_clearance_sampling='ACTIVE_CONTACT_INTERVALS_ONLY',
+            forbidden_pair_stream='ALL_REPORTED_AIRCRAFT_CONTACT_PAIRS'),
         stable_window_native_evidence=_stable_window_evidence(
             trace, legacy.since if legacy.end is not None else stable_since,
             legacy.end if legacy.end is not None else float(plant.data.time),
             float(model.opt.timestep)),
-        forbidden_events=[entry for entry in contacts if any(
-            'WRONG_AIRCRAFT_GEOM' in record['rejected'] or 'WRONG_SURFACE' in record['rejected']
-            for record in entry['records'])],
+        forbidden_events=[entry for entry in contacts if scorer.policy.forbidden(entry['records'])],
         assumptions=dict(initial_preflight_across_offset_m=.2, flight_alignment_at_s=1.2,
                          calibration_rate_peak_rad_s=[1., .12, 0.], calibration_period_s=1.2,
                          handover_duration_s=1.5, covariance=None, runtime_ground_truth=False,

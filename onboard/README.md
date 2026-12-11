@@ -1,5 +1,10 @@
 # RM27 Onboard
 
+## 與 Non-RL 協作
+
+[雙向閱讀、現有調用接口與進度對照](../docs/INTEGRATION.md#onboard-non-rl-cooperation)。
+新位置任務核心與 Non-RL 接觸／恢復控制器屬不同層級；已有 reference_tracking 與 rm27_exchange 接線可復用，先核對接口及驗證範圍。
+
 **RK3576 是唯一機載平台（2026-11-11）。** 不再使用 M3C 硬體。
 現行 Linux detector 與影像管線由 `components/rm27_tracking_rk3576/` 提供；
 既有 P1 的歷史建置來源依該 release manifest 保留，M3C 不是新建置的部署依賴。
@@ -7,6 +12,9 @@
 機載子工程位於總倉 `onboard/`。需求、設計和階段見
 [SPEC](.agents/docs/SPEC.md)、[DESIGN](.agents/docs/DESIGN.md)、
 [ROADMAP](.agents/docs/ROADMAP.md)。下列 PC 命令從總倉根目錄執行。
+
+
+[任務設計、指令、即時狀態與資料位置](MISSIONS.md)
 
 ## 視覺組原碼導讀與本機審閱
 
@@ -339,7 +347,7 @@ P0/P1 monitor、systemd 或 ARM64 發布包。只使用 PX4 自己的定位與�
 不是光流感測器量程下限。實機最低電壓須依電池與已審查條件填入。
 
 UDP `link` 沿用 `bind:[IPv4,port]`、`peer:[IPv4,port]`、`system`、`component`。
-串口可明確配置 `transport:"serial"`、絕對 `device`、`baud`、`system`、`component` 和 `reconnect_s`。
+串口可明確配置 `transport:"serial"`、絕對 `device`、`baud`、`system`、`component` 和 `reconnect_s`。光流首飛候選使用 `921600`；配置中的 `component` 是飛控 autopilot（通常為 `1`），不是 rk1 自己發送 heartbeat 使用的 component `191`。
 不掃描設備或網路、不猜飛控 ID。串口只完成 Linux 虛擬 PTY 驗證；實際接線和電氣另驗。
 設定好端點後，沒有 `admission` 的 `check` 仍為零發送：
 
@@ -348,11 +356,14 @@ python3 onboard/python/first_flight.py check --config configs/rk3576/first_fligh
 ```
 
 PX4 須已向此端點發布 `HEARTBEAT`、`LOCAL_POSITION_NED`、`ATTITUDE`、
-`ESTIMATOR_STATUS`、`EXTENDED_SYS_STATE`、`SYS_STATUS`、`RC_CHANNELS`。
+`ESTIMATOR_STATUS`、`EXTENDED_SYS_STATE`、`SYS_STATUS`、`RC_CHANNELS` 及
+`DISTANCE_SENSOR`。啟用光流近地准入時，測距以獨立 receipt／freshness 保存，
+低於 0.15 m 起飛前要求已著地且速度在容許值內，整段要求 `POS_HORIZ_REL` 及新鮮有效的正測距。
 未配置 `admission` 時 check 不要求訊息、不設定 stream rate、不改參數、不發 heartbeat。
 帶 `admission` 時僅增加 AUTOPILOT_VERSION／指定 PARAM_VALUE 的讀取請求，結果為 `read_request_identity_check`。
 預設接收 age 上限：位置／姿態 0.5 s、估計器 1.5 s、RC 1 s、heartbeat／地面／電池 2.5 s。
 預檢需 disarmed、地面、靜止、POSCTL；PX4 預檢與 RC health 位元、位置／速度估計旗標須存在且有效。
+在 0.15 m 邊界及以上必須有 `PRED_POS_HORIZ_REL`；控制權已取得後任一准入失效會立即請求 `LAND` 並進入 `ABORT_LAND`。
 缺失或來源不符會明示失敗，不能由 heartbeat 推斷全部狀態有效。
 
 ### 致動入口與退出行為

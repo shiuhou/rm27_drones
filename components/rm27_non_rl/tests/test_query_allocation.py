@@ -406,6 +406,31 @@ def test_local_extended_terminal_budget_still_rejects_late_final_dispatch(monkey
     assert ctx.guide.events[-1]['solve_wall_s']==pytest.approx(.0305)
 
 
+def test_last_brake_query_reserves_dispatch_even_with_ready_tracking(monkeypatch):
+    ctx=_local_allocation(monkeypatch,supported=False,expected_budget=.020)
+    # This parent can cover today's brake, but not a fresh brake next period.
+    ctx.config['plan_period_s']=ctx.parent.end-ctx.obs.vehicle.timestamp
+    sc.update(ctx.guide,ctx.obs,ctx.estimate,ctx.tracker,ctx.geometry)
+    event=ctx.guide.events[-1]
+    assert event['terminal_budget_tracking_ready'] is True
+    assert not event['next_period_brake_support']['passed']
+    assert ctx.guide.pending.kind=='BRAKE'
+    assert event['solve_wall_s']<.03
+
+
+def test_short_parent_query_overrun_retries_fresh_next_tick(monkeypatch):
+    ctx=_local_allocation(monkeypatch,supported=False)
+    def overdue(*args,**kwargs):
+        ctx.clock[0]=10.031
+        return dict(candidates=[],selected_parameters=None),None
+    monkeypatch.setattr(sc,'search',overdue)
+    sc.update(ctx.guide,ctx.obs,ctx.estimate,ctx.tracker,ctx.geometry)
+    assert ctx.guide.pending is None
+    assert ctx.guide.events[-1]['reason']=='SOLVER_DEADLINE'
+    assert ctx.guide.next_query==pytest.approx(ctx.obs.vehicle.timestamp+ctx.tracker.dt)
+    assert ctx.phase_order==['brake','dynamics','geometry']
+
+
 @pytest.mark.parametrize('late_dispatch',[False,True])
 def test_prechecked_brake_can_dispatch_in_bookkeeping_reserve_but_never_after_30ms(
         monkeypatch,late_dispatch):

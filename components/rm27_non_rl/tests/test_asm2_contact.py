@@ -892,6 +892,23 @@ def test_leveling_checks_complete_body_rotation_not_elapsed_time():
     assert leveling_clearance(far, np.zeros(3), normal, geometry) > .005
 
 
+def test_inward_recovery_keeps_release_without_unused_rotation_queries(monkeypatch):
+    from rm27_non_rl import asm2_contact_control as control
+    geometry = ContactGeometry(np.array([[0., 0., -.02]]),
+        np.array([[-.08, 0., -.02], [.08, 0., -.02]]), np.array([.045, .05]))
+    normal = unit([-.46, 0., .89])
+    state = sample(.4, .20*normal, -.01*normal)
+    def unused(*args, **kwargs):
+        raise AssertionError('INWARD_ROTATION_CANNOT_BE_SELECTED')
+    monkeypatch.setattr(control, 'leveling_clearance', unused)
+    desired, weight, diagnostic = control.clearance_limited_recovery(
+        state, np.zeros(3), normal, geometry, .4, state.velocity, .7, .005, .005)
+    expected = control.scheduled_recovery_reference(state, normal, .025, state.velocity)
+    np.testing.assert_array_equal(desired, expected)
+    assert weight == 0. and diagnostic['normal_release_fallback']
+    assert diagnostic['estimated_rotation_gap_m'] is None
+
+
 def test_incremental_recovery_only_adopts_clear_rotation_and_limits_blend_step():
     from rm27_non_rl.asm2_contact_control import clearance_limited_recovery, leveling_clearance, _requested_force
     from rm27_contact_physics.control import oriented_frame
@@ -949,6 +966,83 @@ def test_recovery_motor_lead_preserves_hover_and_reports_real_limits():
     motors, clipped = tracker.recovery_motor_command(state, RateThrust(np.array([3.2, 0., 0.]), 4.416))
     assert clipped and motors.min() >= 0. and motors.max() <= 1.104
     assert np.linalg.norm(tracker.expected_activation-before) < np.linalg.norm(motors-before)
+
+
+def test_free_flight_tracking_feedback_is_bounded_and_default_off():
+    from rm27_contact_physics.control import Septic
+    from rm27_non_rl.asm2_contact_control import ApproachTracker, Reference
+
+    metadata = dict(mass_kg=.142, max_rotor_thrust_N=1.104,
+        inertia_body_kg_m2=np.eye(3)*.0001,
+        mixer_collective_and_body_torque_per_rotor_N=motor_mixer(.046, .013),
+        rate_gain_per_s=17., motor_time_constant_s=.04, hover_motor_thrust_N=[.348255]*4)
+    config = json.loads(DEFAULT_CONFIG.read_text())
+    start = (np.array([.02, -.01, 1.]), np.zeros(3), np.zeros(3), np.zeros(3))
+    reference = Reference(Septic(start, start, .2), 0.)
+    state = sample(0., np.zeros(3), np.zeros(3), 'SENSOR_ESTIMATE')
+
+    baseline = ApproachTracker(metadata, config)
+    assert baseline.free_flight_tracking_bias(state, reference, 0.) is None
+    baseline_command = baseline.command(state, reference, 0.)
+    unchanged = ApproachTracker(metadata, config).command(state, reference, 0.)
+    for actual, expected in zip(baseline_command[:2], unchanged[:2]):
+        if isinstance(actual, np.ndarray):
+            np.testing.assert_array_equal(actual, expected)
+        elif hasattr(actual, 'body_rates_flu_rad_s'):
+            np.testing.assert_array_equal(actual.body_rates_flu_rad_s, expected.body_rates_flu_rad_s)
+            assert actual.collective_force_N == expected.collective_force_N
+        else:
+            assert actual == expected
+    assert baseline_command[2] == unchanged[2]
+
+    config['free_flight_tracking_feedback'] = dict(
+        gain_per_s3=8., limit_m_s2=.12, max_gap_s=.1)
+    candidate = ApproachTracker(metadata, config)
+    np.testing.assert_array_equal(candidate.free_flight_tracking_bias(state, reference, 0.),
+                                  np.zeros(3))
+    bias = candidate.free_flight_tracking_bias(state, reference, .004)
+    np.testing.assert_allclose(bias, [.00064, -.00032, 0.], atol=1e-12)
+    action, motors, clipped = candidate.command(
+        state, reference, .004, force_bias_m_s2=bias)
+    rate_delta = np.linalg.norm(action.body_rates_flu_rad_s
+                                - baseline_command[0].body_rates_flu_rad_s)
+    assert 0. < rate_delta < .01
+    assert np.isfinite(motors).all() and np.all((motors >= 0.) & (motors <= 1.104))
+    assert not clipped
+    for tick in range(2, 1000):
+        bias = candidate.free_flight_tracking_bias(
+            sample(tick*.004, np.zeros(3), np.zeros(3), 'SENSOR_ESTIMATE'),
+            reference, tick*.004)
+    assert np.linalg.norm(bias[:2], ord=np.inf) == pytest.approx(.12)
+    assert bias[2] == 0.
+    with pytest.raises(ValueError, match='FREE_FLIGHT_TRACKING_SOURCE_GAP'):
+        candidate.free_flight_tracking_bias(
+            sample(4.2, np.zeros(3), np.zeros(3), 'SENSOR_ESTIMATE'),
+            reference, 4.2)
+    saved_state = dict(candidate.free_flight_feedback_state)
+    saved_bias = candidate.free_flight_feedback_bias_m_s2.copy()
+    assert candidate.free_flight_feedback_state['time_s'] == saved_state['time_s']
+    np.testing.assert_array_equal(candidate.free_flight_feedback_state['error'], saved_state['error'])
+    np.testing.assert_array_equal(candidate.free_flight_feedback_bias_m_s2, saved_bias)
+    candidate.reset_free_flight_feedback()
+    np.testing.assert_array_equal(candidate.free_flight_feedback_bias_m_s2, np.zeros(3))
+    assert candidate.free_flight_feedback_state is None
+
+
+def test_free_flight_feedback_is_cleared_at_integrated_phase_handoffs():
+    from types import SimpleNamespace
+    from rm27_non_rl.asm2_integrated import FlightRuntime
+
+    calls = []
+    runtime = FlightRuntime.__new__(FlightRuntime)
+    runtime.phase = 'APPROACH'
+    runtime.tracker = SimpleNamespace(reset_free_flight_feedback=lambda: calls.append(runtime.phase))
+    for phase in ('SEPARATION', 'ATTITUDE_STABILIZATION', 'VELOCITY_RECOVERY',
+                  'POSITION_HOLD', 'POST_RECOVERY_CONTINUATION'):
+        runtime._set_phase(phase)
+    assert len(calls) == 5
+    runtime._set_phase('APPROACH')
+    assert len(calls) == 5
 
 
 def test_estimate_latency_and_target_loss_do_not_restore_truth():
@@ -1274,6 +1368,32 @@ def test_scorer_reads_real_contact_and_rejects_unregistered_surface():
         assert row['signed_distance_m'] == raw.dist
         assert row['solver_interval_start_s'] == before.timestamp
         assert row['solver_interval_end_s'] == data.time
+    # Reclassify the same actual solver contact as non-designated aircraft
+    # geometry: raw evidence is unchanged by the selected task interpretation.
+    from rm27_sim.simulation.asm2 import ContactOutcomePolicy
+    scorer.patch_ids.clear()
+    incidental = scorer.active(data, before)
+    assert all(row['rejected'] == ['WRONG_AIRCRAFT_GEOM'] for row in incidental)
+    assert not scorer.policy.qualified(incidental)
+    assert scorer.policy.forbidden(incidental)
+    outcome = ContactScorer(plant, mapping, {'contact_patches': [{'name': 'pad'}]},
+        dict(config, contact_outcome_profile=ContactOutcomePolicy.OUTCOME))
+    outcome.patch_ids.clear()
+    assert outcome.active(data, before) == incidental
+    assert outcome.policy.qualified(incidental)
+    assert not outcome.policy.forbidden(incidental)
+    for key, value, reason in [('contact_attitude_error_deg', -1., 'ATTITUDE'),
+                               ('contact_max_normal_speed_m_s', -1., 'NORMAL_SPEED'),
+                               ('contact_max_tangent_speed_m_s', -1., 'TANGENT_SPEED')]:
+        outcome.config = dict(config, **{key: value})
+        invalid = outcome.active(data, before)
+        assert all(reason in row['rejected'] for row in invalid)
+        assert not outcome.policy.qualified(invalid)
+    outcome.config = config
+    outcome.plate_ids.clear()
+    assert outcome.policy.forbidden(outcome.active(data, before))
+    assert not outcome.policy.qualified(outcome.active(data, before))
+    scorer.patch_ids.add(model.geom('pad').id)
     scorer.plate_ids.clear()
     rejected = scorer.active(data, before)
     assert all(row['rejected'] == ['WRONG_SURFACE'] for row in rejected)
@@ -2052,3 +2172,30 @@ def test_short_tracking_correction_keeps_same_query_terminal_before_brake(monkey
         assert guidance.pending.kind == ('TERMINAL' if terminal_selected else 'BRAKE')
         assert len(gate.prepared) == 1
         assert [kind for kind, _ in generated] == (['MOVING'] if terminal_selected else ['MOVING', 'BRAKE'])
+
+
+def test_initial_navigation_skips_dynamic_candidate_without_successor_time(monkeypatch):
+    from dataclasses import replace
+    from types import SimpleNamespace
+    from rm27_contact_physics.control import Septic
+    from rm27_non_rl import green_guidance as module, arrival_selection
+    observation, estimate, reference, tracker, config, search = handover_fixture()
+    config['green_guidance'] = dict(inverse_arrival={'contracts': []}, search=search)
+    short = replace(reference, trajectory=Septic(reference.at(reference.start),
+        reference.at(reference.end), .8))
+    viable = replace(reference, trajectory=Septic(reference.at(reference.start),
+        reference.at(reference.end), 1.1))
+    monkeypatch.setattr(arrival_selection, 'guided_arrival', lambda *a:
+        [(0., short, {'id': 'too_short'}), (1., viable, {'id': 'complete_support'})])
+    monkeypatch.setattr(module, 'adjustment_feasible', lambda *a: True)
+    checked = []
+    def scene(ref, *args):
+        checked.append(ref)
+        return True, None
+    guidance = module.GreenGuidance(config, SimpleNamespace(check=scene), [1.,0.,1.2])
+    assert not guidance.moving_support(short, 1., next_query=1.2)['passed']
+    assert guidance.moving_support(viable, 1., next_query=1.2)['passed']
+    selected, phase = guidance.update(observation, estimate, tracker, None)
+    assert selected is viable and phase == 'GUIDANCE_MOVING'
+    assert guidance.arrival_requirement == {'id': 'complete_support'}
+    assert checked == [viable]

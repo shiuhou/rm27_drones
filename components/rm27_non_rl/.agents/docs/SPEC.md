@@ -1,5 +1,43 @@
 # RM27 Non-RL — SPEC
 
+## Contact outcome semantics (user clarification, 2026-12-02)
+
+The two green underside contact surfaces indicate the intended contact geometry;
+they are not an exclusive whitelist of aircraft parts allowed to touch the target.
+Incidental contact by another aircraft part does not, by itself, fail the task.
+The user currently specifies **no automatic aircraft-part blacklist**: assess the
+intended contact task and subsequent flight outcome. Do not invent a damage,
+force/impulse, part-identity or secondary-contact threshold.
+
+Record all physical contacts, their part/surface identities, timing and loads.
+Keep intended target/pose/contact-motion requirements and the applicable speed,
+rate, spatial, separation and sustained-recovery limits. Part membership is
+diagnostic, not an automatic veto on contact or recovery. This clarification is
+about aircraft parts touching the target; it does not authorize ignoring ground,
+unrelated obstacle collisions, envelope violations or missing stability evidence.
+A later or repeated target touch must remain observable and affect no-contact
+dwell/hold as applicable, without a permanent failure solely for its occurrence.
+
+This is an accepted requirement for a **new named evaluation profile**, ID
+`rm27.contact_outcome.v1`. The historical patch-exclusive native scorer and
+its results retain their identities; this text does not silently change its code
+or relabel its FAIL records. Sim owns implementation and shared evaluation.
+Implementation: Sim `ContactScorer.policy` and the integrated episode consumer
+now support this explicit profile; the default remains
+`rm27.patch_exclusive.v1`. Full current-flight cap035 baseline/candidate
+continuations passed on 2026-12-02 (local development evidence in
+`m2_state_conditioned_entry_01/outcome_v1`). This does not qualify canonical
+complete mission, vision reacquisition, PX4 execution or hardware.
+Existing data may support a separately identified outcome review, but missing
+rollout coverage or an unexecuted continuation remains NOT_RUN. Geometry
+approximation errors remain a separate model issue even when incidental contact
+is no longer an automatic task failure.
+
+The historical acceptance/profile descriptions below must be read with this
+clarification; they do not reinstate an exclusive aircraft-part whitelist for
+the new task profile. The first physical trial's separately staged deliverable
+is unchanged.
+
 ## First physical contact trial: staged scope (user clarification, 2026-11-30)
 
 The next integration deliverable is terminal handover from the actual state
@@ -218,3 +256,19 @@ stable flight is subsequently observed. Report diagnostic recovery separately;
 retain all other stopping conditions and a finite diagnostic speed/time budget.
 The configured 0.95 m/s is an experiment envelope, not a physical speed limit or
 a demonstrated boundary of recoverability.
+
+
+## Approved multidirectional programme (2026-12-09)
+
+Study front-side entries within ±45 degrees of the horizontal outward plate
+normal. Initial roll/pitch are within ±5 degrees for this experimental profile,
+with yaw initially along travel and then selected by the strategy. The
+planner selects braking, attitude transition and finite-region contact from
+current estimated vehicle/plate states. Use the registered 27.5-degree plate
+and outcome-v1 semantics. Report contact duration and repeat contacts.
+
+The first hardware milestone remains qualified first contact with separately
+reviewed post-contact handling. Simulation continues to assess separation and
+stable recovery. The 4 cm continuation and 10 mm/2 s hold remain separately
+reported historical capabilities. Current aircraft mass and geometry require
+a source-identified 160 g model before hardware migration evidence.

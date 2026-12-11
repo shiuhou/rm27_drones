@@ -1,0 +1,376 @@
+import json
+from pathlib import Path
+from unittest.mock import Mock
+
+import pytest
+
+from onboard.python.simple_hover import Hover, M
+
+CONFIG = Path(__file__).resolve().parents[2] / "configs/rk3576/simple_hover.json"
+
+
+def flight(execute=True, enabled=True):
+    cfg = json.loads(CONFIG.read_text())
+    cfg["execution_enabled"] = enabled
+    return Hover(Mock(), cfg, 0, execute)
+
+
+def sample(f, t, mode="OFFBOARD", armed=True, **overrides):
+    values = dict(mode=mode, armed=armed, pos_ned=(1, 2, 0), yaw=0,
+                  up_m_s=0, dist_m=0.02, tilt_deg=0, batt_v=8, landed=False)
+    values.update(overrides)
+    f.samples.update({key: (value, t) for key, value in values.items()})
+    f.tick(t)
+
+
+def climb(f):
+    sample(f, 0, "POSCTL", False)
+    sample(f, 1.15, "POSCTL", False)
+    sample(f, 1.2, armed=False)
+    sample(f, 1.25)
+    assert f.phase == "CLIMB_ATTITUDE"
+
+
+def test_two_stage_hover_and_land():
+    f = flight()
+    climb(f)
+    for t in (1.3, 1.55):
+        sample(f, t, dist_m=0.16, cs_opt_flow=True, xy_valid=True)
+    assert f.phase == "HOVER_POSITION"
+    assert f.goal == (1, 2, 0)
+    sample(f, 1.60)
+    assert -0.001 < f.goal[2] < 0
+    sample(f, 2, pos_ned=(1, 2, -0.5))
+    sample(f, 11.95, pos_ned=(1, 2, -0.5))
+    assert f.phase == "HOVER_POSITION"
+    sample(f, 12, pos_ned=(1, 2, -0.5))
+    assert f.phase == "LAND"
+    sample(f, 14, "AUTO LAND", False, landed=True)
+    assert f.phase == "DONE"
+
+
+@pytest.mark.parametrize("t, overrides", [(7.3, {}), (1.4, {"batt_v": 6}),
+                                          (1.4, {"tilt_deg": 30})])
+def test_landing_limits(t, overrides):
+    f = flight()
+    climb(f)
+    sample(f, t, **overrides)
+    assert f.phase == "LAND"
+    assert f.link.mav.command_long_send.call_args.args[2] == M.MAV_CMD_NAV_LAND
+
+
+def test_takeover_stops_transmission():
+    f = flight()
+    climb(f)
+    f.link.mav.reset_mock()
+    sample(f, 1.4, "ALTCTL")
+    assert f.phase == "TAKEOVER"
+    assert not f.link.mav.mock_calls
+
+
+@pytest.mark.parametrize("execute, enabled", [(False, True), (True, False)])
+def test_dry_run_stops_transmission(execute, enabled):
+    f = flight(execute, enabled)
+    sample(f, 0, "POSCTL", False)
+    assert f.ready(f.snapshot(0))
+    assert not f.link.mav.mock_calls
+
+
+def test_px4_offboard_heartbeat_with_manual_input_flag():
+    f = flight()
+    message = Mock(base_mode=M.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | M.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,
+                   custom_mode=6 << 16, autopilot=M.MAV_AUTOPILOT_PX4)
+    message.get_srcSystem.return_value, message.get_srcComponent.return_value = f.target
+    message.get_type.return_value = "HEARTBEAT"
+    f.receive(message, 0)
+    assert f.snapshot(0)["mode"] == "OFFBOARD"
+
+
+def test_fast_climb_requests_land_before_handoff():
+    f = flight()
+    climb(f)
+    sample(f, 1.4, dist_m=0.23, up_m_s=0.8, xy_valid=True, cs_opt_flow=True)
+    assert f.phase == "LAND"
+    assert f.reason == "climb height margin exhausted"
+
+
+@pytest.mark.parametrize("distance, speed", [(0.10, 0.12), (0.29, 0.10), (0.30, 0), (0.32, -0.03)])
+def test_climb_speed_tapers_near_thirty_cm_raw_distance(distance, speed):
+    f = flight()
+    climb(f)
+    sample(f, 3.3, dist_m=distance, up_m_s=speed)
+    assert f.phase == "CLIMB_ATTITUDE"
+    assert f.thrust == pytest.approx(f.cfg["climb_thrust_init"])
+
+
+@pytest.mark.parametrize("raw,expected", [(0.02, None), (0.03, None), (0.04, 0.06),
+                                            (0.06, 0.08), (0.08, 0.10), (0.13, 0.15),
+                                            (0.50, None)])
+def test_measured_range_calibration(raw, expected):
+    f = flight()
+    f.samples["dist_m"] = raw, 0
+    row = f.snapshot(0)
+    assert row["dist_m"] == raw
+    assert row["range_at_floor"] == (raw <= 0.02)
+    assert row["calibrated_distance_m"] == expected
+
+
+def test_floor_reading_cannot_trigger_handoff():
+    f = flight()
+    f.cfg["transition_distance_m"] = 0.02
+    climb(f)
+    for t in (1.4, 1.7):
+        sample(f, t, dist_m=0.02, xy_valid=True, cs_opt_flow=True)
+    assert f.phase == "CLIMB_ATTITUDE"
+
+
+def test_floor_lift_ramps_and_transfers_once():
+    f = flight()
+    climb(f)
+    for i in range(1, 42):
+        sample(f, 1.25 + i * 0.05)
+    previous = f.thrust
+    assert 0.56 < previous < 0.58
+    sample(f, 3.35, dist_m=0.04, up_m_s=0.05)
+    assert f.floor_lift
+    sample(f, 3.40, dist_m=0.05, up_m_s=0.06)
+    assert not f.floor_lift
+    assert f.thrust == pytest.approx(previous)
+    sample(f, 3.45)
+    assert not f.floor_lift
+
+
+def test_velocity_spike_pauses_and_range_confirms_transfer():
+    f = flight()
+    climb(f)
+    sample(f, 1.30, up_m_s=0.236)
+    assert f.floor_lift and f.thrust == 0.5
+    sample(f, 1.35, dist_m=0.03)
+    assert f.floor_lift and f.thrust > 0.5
+    sample(f, 1.40, dist_m=0.04)
+    f.tick(1.45)
+    assert f.floor_lift
+    sample(f, 1.50, dist_m=0.04)
+    assert not f.floor_lift
+
+
+@pytest.mark.parametrize("distance,speed", [(0.40, 0.0), (0.38, 0.06)])
+def test_pre_handoff_ceiling_precedes_position_transfer(distance, speed):
+    f = flight()
+    climb(f)
+    sample(f, 1.4, dist_m=0.30, xy_valid=True, cs_opt_flow=True)
+    sample(f, 1.65, dist_m=distance, up_m_s=speed, xy_valid=True, cs_opt_flow=True)
+    assert f.phase == "LAND"
+    assert f.reason == "climb height margin exhausted"
+
+
+def test_position_takeoff_pins_preflight_xy_and_yields_on_mode_loss():
+    f = flight()
+    f.cfg["position_takeoff"] = True
+    sample(f, 0, "POSCTL", False)
+    sample(f, 1.15, "POSCTL", False)
+    sample(f, 1.2, armed=False)
+    sample(f, 1.25, pos_ned=(1.3, 2.2, 0))
+    sample(f, 1.30)
+    assert f.goal[:2] == (1, 2)
+    assert -0.001 < f.goal[2] < 0
+    assert not f.link.mav.set_attitude_target_send.called
+    sample(f, 1.35, "ALTCTL")
+    assert f.phase == "TAKEOVER"
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_launch_ramp_transfers_smoothly(early):
+    f = flight()
+    f.cfg.update(launch_thrust_start=0.20, climb_thrust_max=0.65)
+    climb(f)
+    assert f.thrust == pytest.approx(0.20)
+    sample(f, 2.75)
+    assert f.thrust == pytest.approx(0.425)
+    if early:
+        sample(f, 2.8, dist_m=0.10)
+        assert f.thrust == pytest.approx(0.425)
+    else:
+        sample(f, 4.25)
+        assert f.thrust == pytest.approx(0.65)
+    assert not f.floor_lift
+
+
+@pytest.mark.parametrize("early", [True, False])
+def test_deployed_ramp_profile(early):
+    f = flight()
+    f.cfg.update(json.loads(CONFIG.with_name("ramp_hover.json").read_text()))
+    f.cfg.update(continuous_climb=False, climb_thrust_max=0.70)
+    climb(f)
+    assert f.thrust == pytest.approx(.35)
+    sample(f, 3.25)
+    assert f.thrust == pytest.approx(.525)
+    sample(f, 3.30 if early else 5.25, dist_m=.10 if early else .02)
+    assert not f.floor_lift
+    assert f.thrust == pytest.approx(.525 if early else .70)
+    sample(f, 5.4, dist_m=.49)
+    assert f.phase == "CLIMB_ATTITUDE"
+    sample(f, 5.5, dist_m=.50)
+    assert f.phase == "LAND"
+    assert f.cfg["target_height_m"] == .65
+
+def test_continuous_climb_above_ten_cm_and_braking():
+    f = flight()
+    f.cfg.update(json.loads(CONFIG.with_name("ramp_hover.json").read_text()))
+    climb(f)
+    for i in range(1, 90):
+        sample(f, 1.25 + i * .05, dist_m=.14, up_m_s=0)
+    assert f.thrust == pytest.approx(.65)
+    sample(f, 5.75, dist_m=.20, up_m_s=.30)
+    assert f.thrust < .65
+    sample(f, 5.80, dist_m=.20, xy_valid=True, cs_opt_flow=True)
+    sample(f, 6.05, dist_m=.20, xy_valid=True, cs_opt_flow=True)
+    assert f.phase == "HOVER_POSITION"
+
+
+def test_ground_flow_takeoff_requires_advancing_fusion_and_holds_on_dropout():
+    f = flight()
+    f.cfg.update(position_takeoff=True, target_height_m=0.60)
+    f.ground_flow = True
+    f.last_fuse = 1_000_000
+    good = dict(cs_opt_flow=True, xy_valid=True, landed=True)
+    admitted = dict(good, local_position_invalid=False, offboard_control_signal_lost=False)
+    sample(f, 0, "POSCTL", False, **good)
+    assert f.phase == "PREFLIGHT"
+    f.fuse_advanced_at = 0.1
+    sample(f, .1, "POSCTL", False, **good)
+    sample(f, 1.25, "POSCTL", False, **good)
+    f.fuse_advanced_at = 1.3
+    sample(f, 1.3, armed=False, **good)
+    assert f.phase == "WAIT_OFFBOARD"
+    sample(f, 1.35, armed=False, **admitted)
+    sample(f, 1.40, **good)
+    assert f.phase == "ARM"
+    sample(f, 1.45, **admitted)
+    assert f.phase == "HOVER_POSITION"
+    assert not f.link.mav.set_attitude_target_send.called
+    sample(f, 1.46, pos_ned=(1, 2, -.60), dist_m=.62, **good)
+    assert f.recipe_runtime.hold.since == 1.46
+    target = f.goal
+    sample(f, 1.5, cs_opt_flow=False, xy_valid=True)
+    assert f.phase == "HOVER_POSITION"
+    assert f.goal[:2] == target[:2] and f.goal[2] < target[2]
+    assert f.recipe_runtime.hold.since is None
+    sample(f, 1.6, xy_valid=False)
+    assert f.phase == "LAND"
+
+
+@pytest.mark.parametrize("active, last_fuse, observed, expected", [
+    (True, 3_100_000, 3.0, True),
+    (False, 3_100_000, 3.0, False),
+    (True, 3_100_000, 0.9, False),
+    (True, 900_000, 3.0, False),
+])
+def test_ground_flow_poll_gap_requires_newer_recent_fusion(active, last_fuse, observed, expected):
+    f = flight()
+    f.ground_flow = True
+    f.samples["cs_opt_flow"] = active, 0
+    f.flag_timestamp_us["cs_opt_flow"] = 1_000_000
+    f.last_fuse = last_fuse
+    f.fuse_advanced_at = observed
+    row = f.snapshot(3)
+    assert row["cs_opt_flow"] is None
+    assert not row["flow_recent"]
+    assert row["flow_healthy_in_flight"] is expected
+
+
+def test_ground_flow_builds_initial_reference_faster():
+    f = flight()
+    f.ground_flow = True
+    f.phase = "HOVER_POSITION"
+    f.entered = 1
+    f.reference_at = 1
+    f.goal = (1, 2, 0)
+    f.ground_z, f.ground_distance, f.final_z = 0, .02, -.60
+    f.yaw = 0
+    for i in range(1, 21):
+        now = 1 + i * .05
+        f.fuse_advanced_at = now
+        sample(f, now, cs_opt_flow=True, xy_valid=True)
+    assert f.phase == "HOVER_POSITION"
+    assert f.goal[2] == pytest.approx(-.105)
+    f.goal = (1, 2, -.21)
+    sample(f, 2.05, cs_opt_flow=False, xy_valid=True)
+    assert f.goal[2] == pytest.approx(-.216)
+
+
+def test_ground_flow_launch_velocity_feedforward_ramps_and_tapers():
+    f = flight()
+    f.cfg["launch_velocity_feedforward"] = True
+    f.ground_flow = True
+    f.phase = "HOVER_POSITION"
+    f.entered = f.reference_at = 1
+    f.goal = (1, 2, 0)
+    f.ground_z, f.ground_distance, f.final_z = 0, .02, -.60
+    f.yaw = 0
+    for now, height, speed in [(1, 0, .20), (1.5, .05, .40), (2, .10, .60),
+                               (2.05, .55, .10), (2.10, .60, 0)]:
+        f.fuse_advanced_at = now
+        sample(f, now, pos_ned=(1, 2, -height), dist_m=.02 + height,
+               cs_opt_flow=True, xy_valid=True)
+        args = f.link.mav.set_position_target_local_ned_send.call_args.args
+        assert args[4] == (0x9D8 if speed else 0x9F8)
+        assert args[10] == pytest.approx(-speed)
+
+
+def test_feedforward_slews_across_short_flow_dropout():
+    f = flight()
+    f.cfg.update(launch_velocity_feedforward=True, target_height_m=.60)
+    f.ground_flow = f.hover_height_reached = True
+    f.phase = "HOVER_POSITION"
+    f.entered, f.reference_at = 0, 1
+    f.goal = (1, 2, -.45)
+    f.ground_z, f.ground_distance, f.final_z, f.yaw = 0, .02, -.60, 0
+    f.last_feedforward = .30
+    for now, healthy, expected in [(1.05, False, .30), (1.10, False, .30), (1.15, True, .30)]:
+        f.fuse_advanced_at = now
+        sample(f, now, pos_ned=(1, 2, -.45), dist_m=.47, cs_opt_flow=healthy, xy_valid=True)
+        assert f.link.mav.set_position_target_local_ned_send.call_args.args[10] == pytest.approx(-expected)
+        assert f.goal[2] == pytest.approx(-.45 - .12 * (now - 1))
+    for now in (1.20, 3.71):
+        sample(f, now, pos_ned=(1, 2, -.45), dist_m=.47, cs_opt_flow=False, xy_valid=True)
+    assert f.phase == "LAND"
+    assert f.reason == "optical flow loss"
+
+
+def test_forward_leg_along_launch_heading_waits_for_arrival():
+    import math
+    f = flight()
+    f.cfg.update(json.loads(CONFIG.with_name("forward_hover.json").read_text()))
+    f.ground_flow = True
+    f.phase = "HOVER_POSITION"
+    f.entered = f.reference_at = f.ground_z = 0
+    f.ground_distance, f.final_z, f.yaw = .02, -.60, math.pi / 2
+    f.goal = (1, 2, -.60)
+    for i in range(1, 541):
+        now = i / 20
+        y = 2 if now < 21 else 3.2
+        f.fuse_advanced_at = now
+        sample(f, now, pos_ned=(1,y,-.60), dist_m=.62, cs_opt_flow=True, xy_valid=True)
+        if now <= 3:
+            assert f.goal == (1, 2, -.60)
+        if 19 <= now < 24:
+            assert f.goal == pytest.approx((1, 3.2, -.60))
+            assert f.phase == "HOVER_POSITION"
+        if f.phase == "LAND":
+            break
+    assert now == 24
+
+
+def test_status_missing_stale_and_ground_admission():
+    f = flight(execute=False)
+    f.ground_flow = True
+    assert "未知" in f.status_line(f.snapshot(0), 0)
+    sample(f, 1, armed=False, landed=True, cs_opt_flow=True, xy_valid=True)
+    row = f.snapshot(1)
+    assert f.ready(row)
+    assert f.blockers(row, 1) == ["近期光流融合"]
+    f.fuse_advanced_at = 1
+    assert not f.blockers(f.snapshot(1), 1)
+    assert "過期" in f.status_line(f.snapshot(4), 4)
+    assert not f.link.mav.mock_calls

@@ -17,6 +17,51 @@ control loop. Preserve the G0 noncontact registration and local-contact isolatio
 The first-trial acceptance is defined in SPEC; complete recovery remains a
 separate capability with its existing gates.
 
+## Initial moving-reference selection
+
+Initial inverse-arrival candidates must satisfy both existing dynamic feasibility
+and successor-reference support before selection. A candidate passing dynamics
+but lacking enough time for a subsequent query must not hide a later candidate
+that satisfies both. The selected reference still passes the original final
+support and scene checks. This fixes initial selection only; rejected terminal
+handover still requires a separately validated timely brake or successor.
+
+## Rejected terminal and finite navigation time
+
+A rejected local terminal application schedules a fresh query on the next
+control tick. A query without a pending successor does the same when the parent
+cannot support the normal next query. Each query keeps the original wall budget;
+no checked brake, predicted state or authority is carried into a later query.
+When the parent cannot support braking after the next normal query period, a
+qualified current-query brake receives the existing 10 ms dispatch reserve even
+if terminal tracking appears ready. Actual adoption checks remain mandatory.
+A terminal lacking time for a rejection and fresh brake is replaced by this
+query's qualified brake when one exists; lack of a qualified brake does not
+manufacture an additional terminal admissibility gate. These are finite-domain
+and scheduling checks, not a physical guarantee of safe exit.
+
+`green_guidance.contact_feedback.forward_speed_request_m_s` optionally requests
+an absolute forward navigation speed within the original moving minimum, approach
+cap and flight maximum. Without it, the measured-speed/cap behavior is unchanged.
+The original contact diagnostic's SLOW action overrides acceleration for both
+full and half correction proposals. Observation, current-distance duration seed,
+motor history and all independent generation/adoption checks remain unchanged.
+
+## Shared contact outcome profile
+
+`asm2_integrated.run` consumes Sim's `ContactScorer.policy`; selection is the
+explicit configuration key `contact_outcome_profile`. Legacy is the default.
+With `rm27.contact_outcome.v1`, raw `secondary_contact` and `contacts.json`
+remain diagnostic evidence, while `contact_safety_blocked` and `forbidden`
+reflect the chosen policy. All four decisions (first contact, recovery,
+continuation safety, final success) use that policy. The new-profile recovery
+hold uses native interval extrema, estimate freshness and actual no-contact
+dwell; a subsequent target touch restarts hold. Existing numeric gates remain.
+No scorer state is sent to FlightRuntime or PostRecoveryContinuation: the
+controller still starts motion from its own acquired estimate and readiness.
+The summary's `legacy_recovery` key is retained for schema compatibility and
+means the first recovery stage under the explicitly recorded profile.
+
 ## Scheduled recovery through the existing tracker
 
 `ApproachTracker` accepts `approach_position_gain_per_s2` and
@@ -717,6 +762,23 @@ external packet can be older than the estimator's represented capture after
 reordering; conservative refusal/timeout remains possible, without granting
 pre-event anchor authority or guaranteeing maximum observation availability.
 
+The opt-in `direct_event_recovery` extends the direct ApproachTracker executor
+to an impact arriving before scheduled release. It requires
+`recovery_controller=approach_tracker`; the default unsupported-event refusal
+remains unchanged. This is an explicit event interruption, not a successful
+same-state reference splice: its receipt records a null splice verdict and the
+actual command transition remains measurable. It retains tracker rate and
+motor history, the configured normal acceleration and the acquisition/deadline
+rules above. While awaiting the new raw translation capture, translation gains
+are zero; valid attitude/rate/world alignment and finite context remain required.
+This private Native capability does not grant PX4 contact authority.
+
+Incremental clearance recovery skips rotation queries when estimated normal
+velocity is negative: the original selection requires nonnegative velocity,
+so no candidate could be selected. The configured release and fallback
+diagnostics are identical. Nonnegative velocity retains every original query
+and gate; this is a cost reduction, not a change to clearance qualification.
+
 The data path remains SensorRecorder → SensorEstimator → FlightRuntime →
 guidance/planner/tracker/recovery commands → native plant. Offline scoring reads
 truth independently. The estimator consumes IMU/external packets, never the
@@ -897,3 +959,66 @@ ACK and freshness checks remain authoritative. The decoded object is an
 evaluation-only view: it rejects earlier/nonfinite evaluation and cannot be
 serialized as a live ownership reference. End extrapolation is preserved.
 This private codec does not extend contact authority or change shared schemas.
+
+## Multidirectional entry and physical integration (2026-12-09)
+
+The approved domain is front-side ±45 degrees. Scenario generation uses the
+plate's horizontal normal and an orthogonal lateral axis, with initial yaw
+along travel. A continuous predecessor must accelerate into each nominated
+entry state. Native qualification records the actually acquired crossing
+position, speed, roll/pitch and yaw. A configured velocity during supported
+startup is insufficient because the existing fixture zeroes velocity before
+release.
+
+The development branch uses a C5 continuous position predecessor and a C3
+heading schedule. It aligns heading before the existing terminal-query
+window. Position, attitude, angular-rate/acceleration/jerk demand and
+collision screening must describe the same reference. The old fixed-X
+attitude reconstruction rejects ±45-degree heading seams in the initial
+screen. The analytic yaw screen explicitly queries yaw-bearing poses.
+Its scope is nominal approach feasibility, pending runtime/planner integration
+and native evidence.
+
+### Required input mapping for future vision
+
+| Input | Existing owner or representation | Integration requirement |
+|---|---|---|
+| Vehicle p/v/q/body rate | Onboard VehicleState from PX4 ODOMETRY | Preserve source, epoch, frame and sample timestamp |
+| Plate centre, normal and finite boundary | Registered target geometry plus visual pose | Produce metric pose in a registered frame, including normal sign and effective-area bounds |
+| Marker-to-plate transform | Target calibration | Green-marker detection becomes usable only with its geometric transform and scale evidence |
+| Camera-to-body transform | VIO/Tracking calibration | Include calibration identity and timing, transport both rotation and translation |
+| Observation quality | Sensor producer | Carry measured covariance/quality or explicit UNKNOWN; report assumed simulation perturbations |
+| Clock relation | Onboard Timestamp/timesync | Check sample age and clock epoch at plan and adoption |
+| Parent and actuator history | Existing handover and issued commands | Preserve current reference and command-derived motor uncertainty |
+| Control authority | Onboard mission/lease | Validate navigation-to-RateThrust handoff, expiry, failure exit and RC takeover separately |
+
+Visual development uses saved images/messages and declared synthetic target
+errors through this same boundary before hardware execution. Frozen-model
+tests apply ±3 mm position, ±1 degree normal, 20 ms extra delay and
+pre-commitment target loss individually. These are test assumptions. Real
+acceptance margins must use measured uncertainty and available physical
+reserve. Loss after contact commitment requires a separately validated
+short-horizon execution/recovery policy.
+
+### Hardware migration checklist
+
+The checked-in simulator aircraft is 142 g. The user's newer 160 g,
+135 × 125 mm vehicle requires a source-identified model from the flight-data
+owner. Required items are ready-to-fly mass, COM, full inertia, contact-pad and
+airframe geometry, thrust/voltage mapping, motor response, rate-loop settings
+and actual firmware identity. Missing entries retain UNKNOWN status.
+
+Current Onboard reference_mission is a saved-reference SITL probe using a
+RateThrust adapter. A normal navigation-to-contact handoff on RK3576 still
+requires timing, freshness, authority and packet-update validation on the
+actual runtime. The root hardware handoff reports a receive-only UART check;
+that receipt does not cover contact control or current visual pose delivery.
+
+Before a physical first-contact test, prepare measured state/target inputs,
+machine/model identity, offboard/RC takeover evidence and the user's concrete
+post-contact handling arrangement. Flight, arming and firmware/parameter
+changes require their explicit hardware authorization.
+
+## Onboard consumer 導航
+
+[雙向協作與現有接口](../../../../docs/INTEGRATION.md#onboard-non-rl-cooperation) 列出 Onboard 的 MissionSteps、SavedReferenceTracker、PX4 state adapter 及交接協議。Non-RL 保持算法所有權；板端串口／接管／LAND 由 Onboard 擁有。O13 opt-in 回饋不是 simple_hover 的爬升前饋，兩者控制層級、單位及驗證證據不同，不可按名稱直接互換。

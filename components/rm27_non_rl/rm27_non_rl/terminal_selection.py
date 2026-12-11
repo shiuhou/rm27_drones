@@ -153,7 +153,21 @@ def sampled_screen(reference, observation, geometry, tracker, config, activation
         def pad_gap(timestamp):
             position, _, rotation = at_pose(timestamp)
             return float(((position-center+geometry.pads@rotation.T)@normal).min())
-        crossing_time = brentq(pad_gap, times[contact-1], times[contact], xtol=1e-12)
+        left, right = contact-1, contact
+        if pad_gap(times[left]) < 0. or pad_gap(times[right]) > 0.:
+            # Vector and scalar dot products can disagree at an exact-on-grid
+            # crossing by a few ulps. Rebracket the scalar function on the
+            # existing grid; never turn a positive gap into contact by tolerance.
+            # Adjacent points may belong to another polynomial leaf.
+            fast_at = reference.at
+            while left > 0 and pad_gap(times[left]) < 0.:
+                left -= 1
+            while right+1 < len(times) and pad_gap(times[right]) > 0.:
+                right += 1
+            if pad_gap(times[left]) < 0. or pad_gap(times[right]) > 0.:
+                return dict(status='FAIL', failures=['NO_SCALAR_PLANE_CROSSING'])
+            contact = right
+        crossing_time = brentq(pad_gap, times[left], times[right], xtol=1e-12)
         contact_position, contact_velocity, contact_rotation = at_pose(crossing_time)
         crossing_hull_gap = float(((contact_position-center+geometry.airframe@contact_rotation.T)@normal).min())
     else:

@@ -113,7 +113,7 @@ def test_integrated_scheduled_release_is_not_a_contact_detection(monkeypatch):
 
 def scheduled_event_fixture(monkeypatch, *, incremental=True, clear=False,
                             controller='feedback', gains=(6., 4.), retreat_speed=.30,
-                            continuation_observer=False):
+                            continuation_observer=False, event_recovery=False):
     """Handmade control seam, not flight/estimation-accuracy evidence."""
     from rm27_contact_physics.control import motor_mixer
     from rm27_sim.experiments.asm2_contact import DEFAULT_CONFIG
@@ -124,7 +124,8 @@ def scheduled_event_fixture(monkeypatch, *, incremental=True, clear=False,
     config.update(scheduled_separation=True, separation_normal_accel_m_s2=6.,
                   incremental_clearance_recovery=incremental, leveling_clearance_m=.005,
                   recovery_motor_lead=True, recovery_reference_feedforward=True,
-                  recovery_controller=controller, approach_position_gain_per_s2=gains[0],
+                  recovery_controller=controller, direct_event_recovery=event_recovery,
+                  approach_position_gain_per_s2=gains[0],
                   approach_velocity_gain_per_s=gains[1],
                   scheduled_recovery_retreat_speed_m_s=retreat_speed)
     if continuation_observer:
@@ -234,6 +235,41 @@ def deliver_scheduled_impact(runtime, view):
     view.update(translation_valid=False, epoch=1)
 
 
+def test_direct_event_before_scheduled_release_cancels_translation_and_preserves_history(monkeypatch):
+    from copy import deepcopy
+    runtime, view, geometry = scheduled_event_fixture(
+        monkeypatch, controller='approach_tracker', event_recovery=True)
+    # Isolate the previously unsupported entry with a retained nonzero tracker
+    # history. This fixture is not evidence of a physical approach seam.
+    runtime.scheduled_release_since = runtime.release_effective_s = None
+    runtime.last_scheduled_reference_offsets = None
+    runtime.previous_recovery_acceleration = None
+    runtime.reference.contact_preview['time_s'] = .5
+    runtime.tracker.reference_rate[:] = [.7, -.3, .1]
+    deliver_scheduled_impact(runtime, view)
+    first = deepcopy(runtime)
+    second = deepcopy(runtime)
+    view.update(position=[100., -50., 20.], velocity=[9., 8., 7.])
+    action_a, motors_a, diag_a = first.update(.22, geometry)
+    view.update(position=[-30., 40., 10.], velocity=[-4., 3., -2.])
+    action_b, motors_b, diag_b = second.update(.22, geometry)
+    np.testing.assert_array_equal(motors_a, motors_b)
+    np.testing.assert_array_equal(action_a.body_rates_flu_rad_s, action_b.body_rates_flu_rad_s)
+    assert action_a.collective_force_N == action_b.collective_force_N
+    assert np.linalg.norm(first.tracker.reference_rate) > 0.
+    assert first.release_initial_velocity is None
+    assert first.release_effective_s == .21
+    assert first.trigger_kind == 'SYNTHETIC_IMU_EVENT_CONFIGURED_DIRECT_RECOVERY'
+    assert not first.scheduled_event_splice_checked
+    assert diag_a['scheduled_event_initialization']['same_state_reference_splice_passed'] is None
+    assert diag_a['scheduled_event_initialization']['provisional_deadline_s'] == pytest.approx(.26)
+    assert diag_a['direct_recovery_tracker']['translation_feedback'] == 'DISABLED_PENDING_POST_EVENT_CAPTURE'
+    assert not diag_b['incremental_leveling']['admissible_rotation']
+    expected = runtime.tracker.expected_activation + (1.-runtime.tracker.activation_decay)*(
+        motors_a-runtime.tracker.expected_activation)
+    np.testing.assert_allclose(first.tracker.expected_activation, expected, atol=1e-15, rtol=0.)
+
+
 def deliver_raw_translation(runtime, view, *, acquired, delivered, velocity):
     runtime.receive([dict(kind='external', acquisition_s=acquired, delivery_s=delivered,
         value=dict(position_m=view['position'], velocity_m_s=velocity),
@@ -250,9 +286,15 @@ def assert_configured_release_and_motor_seam(runtime, view, now, geometry):
         np.eye(3), np.zeros(3), now, 'SOFTWARE_FIXTURE')
     expected = scheduled_recovery_reference(state, runtime.normal, .025, state.velocity, 6.)
     same_history = deepcopy(runtime.tracker)
-    expected_action, _ = feedback(state, expected, runtime.metadata['mass_kg'],
-                                  4*runtime.metadata['max_rotor_thrust_N'], runtime.config)
-    expected_motors, _ = same_history.recovery_motor_command(state, expected_action)
+    if runtime.recovery_controller == 'approach_tracker':
+        from rm27_non_rl.asm2_contact_control import LocalRecoveryReference
+        same_history.normal_feedback_active = False
+        expected_action, expected_motors, _ = same_history.command(
+            state, LocalRecoveryReference(now, expected), now, translation_gains=(0., 0.))
+    else:
+        expected_action, _ = feedback(state, expected, runtime.metadata['mass_kg'],
+                                      4*runtime.metadata['max_rotor_thrust_N'], runtime.config)
+        expected_motors, _ = same_history.recovery_motor_command(state, expected_action)
     action, motors, diagnostic = runtime.update(now, geometry)
     actual = diagnostic['recovery_reference']
     for name, value in zip(('position_m', 'velocity_m_s', 'acceleration_m_s2'), expected):
@@ -289,9 +331,11 @@ def test_scheduled_late_impact_revokes_anchor_without_changing_release_or_motor_
     (.207, 'AMBIGUOUS_EVENT_INTERVAL'), (.210, 'AMBIGUOUS_EVENT_INTERVAL'),
 ])
 @pytest.mark.parametrize('already_available', [False, True])
+@pytest.mark.parametrize('controller', ['feedback', 'approach_tracker'])
 def test_scheduled_event_does_not_promote_pre_or_ambiguous_raw_capture(monkeypatch, acquired,
-                                                                    classification, already_available):
-    runtime, view, geometry = scheduled_event_fixture(monkeypatch)
+                                                                    classification, already_available, controller):
+    runtime, view, geometry = scheduled_event_fixture(monkeypatch, controller=controller,
+        event_recovery=controller=='approach_tracker')
     if already_available:
         deliver_raw_translation(runtime, view, acquired=acquired, delivered=.215, velocity=[9., 8., 7.])
         runtime.update(.215, geometry)
@@ -313,10 +357,12 @@ def test_scheduled_event_does_not_promote_pre_or_ambiguous_raw_capture(monkeypat
     assert status['anchor_velocity_m_s'] is None and runtime.release_initial_velocity is None
 
 
-def test_scheduled_event_raw_adoption_is_continuous_once_and_uses_separate_initialization_clock(monkeypatch):
+@pytest.mark.parametrize('controller', ['feedback', 'approach_tracker'])
+def test_scheduled_event_raw_adoption_is_continuous_once_and_uses_separate_initialization_clock(monkeypatch, controller):
     from rm27_contact_physics.model import VehicleEstimate
     from rm27_non_rl.asm2_contact_control import clearance_limited_recovery
-    runtime, view, geometry = scheduled_event_fixture(monkeypatch)
+    runtime, view, geometry = scheduled_event_fixture(monkeypatch, controller=controller,
+        event_recovery=controller=='approach_tracker')
     deliver_scheduled_impact(runtime, view)
     runtime.update(.22, geometry)
     view.update(position=[-.2, 0., .3], velocity=[-.15, .01, .06])
@@ -342,8 +388,10 @@ def test_scheduled_event_raw_adoption_is_continuous_once_and_uses_separate_initi
     np.testing.assert_allclose(diagnostic['recovery_reference']['velocity_m_s'], expected[1], atol=1e-12)
 
 
-def test_scheduled_event_timeout_stays_at_event_upper_not_delivery(monkeypatch):
-    runtime, view, geometry = scheduled_event_fixture(monkeypatch)
+@pytest.mark.parametrize('controller', ['feedback', 'approach_tracker'])
+def test_scheduled_event_timeout_stays_at_event_upper_not_delivery(monkeypatch, controller):
+    runtime, view, geometry = scheduled_event_fixture(monkeypatch, controller=controller,
+        event_recovery=controller=='approach_tracker')
     deliver_scheduled_impact(runtime, view)
     runtime.update(.22, geometry)
     runtime.update(.255, geometry)
@@ -352,8 +400,10 @@ def test_scheduled_event_timeout_stays_at_event_upper_not_delivery(monkeypatch):
     assert runtime.release_initial_velocity is None
 
 
-def test_scheduled_event_fresh_anchor_at_original_deadline_is_accepted(monkeypatch):
-    runtime, view, geometry = scheduled_event_fixture(monkeypatch)
+@pytest.mark.parametrize('controller', ['feedback', 'approach_tracker'])
+def test_scheduled_event_fresh_anchor_at_original_deadline_is_accepted(monkeypatch, controller):
+    runtime, view, geometry = scheduled_event_fixture(monkeypatch, controller=controller,
+        event_recovery=controller=='approach_tracker')
     deliver_scheduled_impact(runtime, view)
     runtime.update(.22, geometry)
     deliver_raw_translation(runtime, view, acquired=.245, delivered=.26, velocity=[-.12, 0., .03])
@@ -897,6 +947,32 @@ def test_continuation_uses_registered_integer_clocks_for_equal_imu_times(monkeyp
     target = TargetState(runtime.center, runtime.normal, np.zeros((3, 3)), now)
     assert runtime.continuation.eligible(Observation(state, target), estimate,
                                          geometry, position_hold=True)[0] == expected
+
+
+def test_completed_continuation_support_cap_is_opt_in_and_fail_closed(monkeypatch):
+    from types import SimpleNamespace
+    from rm27_non_rl.continuation import continuation_support_lead, PostRecoveryContinuation
+
+    end = 10.0
+    now = 9.996
+    assert continuation_support_lead(now, end, .020, completed=False) == .020
+    assert continuation_support_lead(now, end, .020, completed=True) == pytest.approx(.004)
+    assert continuation_support_lead(end+2.e-9, end, .020, completed=True) == .020
+    with pytest.raises(ValueError, match='INVALID_CONTINUATION_SUPPORT_BOUNDARY'):
+        continuation_support_lead(now, end, -.001, completed=True)
+
+    runtime, _, _ = continuation_fixture(monkeypatch)
+    extension = runtime.continuation
+    extension.reference = SimpleNamespace(end=end)
+    extension.completed = True
+    assert extension.support_lead(now) == .005  # default policy is unchanged
+    runtime.config['post_recovery_continuation']['completed_endpoint_hold'] = True
+    extension = PostRecoveryContinuation(runtime.config)
+    extension.reference = SimpleNamespace(end=end)
+    extension.completed = True
+    assert extension.support_lead(now) == pytest.approx(.004)
+    extension.completed = False
+    assert extension.support_lead(now) == .005
 
 
 def test_snapshot_runtime_sources_skips_file_copies_by_default(tmp_path):

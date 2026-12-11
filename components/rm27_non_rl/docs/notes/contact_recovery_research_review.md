@@ -863,3 +863,231 @@ Best50Hz峰速.906445m/s、rate request norm5.065921rad/s、0保存motor-bound s
 DeferredReference mixed-grid先算整個child再覆寫parent，深C5有12個motion pieces，造成無用評估。改為每分支僅處理所屬時間，保留<=departure規則；獨立舊sampler及scalar、exact/nextafter knots、亂序／重複、空grid和tail核對通，C5局部12次median1.879→.906ms，C3無改善。批次inverse將三軸非線性I遞推改scalar算術，保留先輸出後限幅；非零history、attenuation、empty、single、實際正負clamp皆通。完整forecast7組陣列與cross逐值相同，194項相關測試PASS。兩者有局部效率收益，兩批8query仍全超時；未宣稱整體改善或新控制能力。
 
 query保存原30ms拒收且無dispatch。若後續接formal C5，不能只擴family whitelist：其forward_axis=None是現codec表示約束，真axis在construction_receipt；須明確驗證其來源及幾何語義，仍報原+.010/.001 shape與各物理gate，不偽裝成C3。來源／當拍state／parent／actuator history與authority須在apply重核。下一步以現版本profile決定收益，不沿用舊profile猜測或削減幾何采樣。原始資料：n1_long_fc1_px4_response_01/state_path/fixed_target_single_query*、共用fixed_target_query_timing.json/png；最新來源原樣保存，早期七份恢復源碼以source_recovery.json記錄事後hash驗證身份。
+
+
+## 2026-12-02：碰前推力建立比碰後補救更早介入（M1受控實驗）
+
+本段是新的Native物理證據，前文歷史研究及負結果不變。left原首觸6.8009s、5.6ms後hull禁碰，原排程6.83s才恢復；40ms馬達延遲使事後處理來不及影響最早禁碰。原RECOVERY_DEADLINE還受永久secondary latch限制，不能單憑此判定無法回正。
+
+在同模型、同實際命令前綴與保存末端參考下，只在APPROACH用reference時鐘提前40ms、20ms smoothstep沿板法向加1.5m/s²，原force/rate/motor bounds與6.83恢復不變。實際6.78開始；首觸點法向速度降低13.5%，接觸法向力積分降低22.5%，無hull禁碰。修正後同exposed案例兩次原local joint_success通過：separation7.135、legacy1s完成8.540、4cm continuation與2s保持完成12.095，final2.584mm。這仍是recorded prefix→preplanned reference estimated closed loop，不是online導航、跨起點robustness、PX4或實機資格。
+
+研究wrapper第一次使用instance closure，使continuation複製tracker時誤用live instance；保留兩筆原軟體失敗。改unbound class dispatch並測deepcopy隔離後，修正前後至9.03物理前綴逐值同；只有受影響後段補驗。此例說明控制器probe須有獨立activation/rate history，不能讓外層instrumentation破壞原continuity測試。
+
+保持角速度餘量僅.00675rad/s，模型墊／殼突出量小，單fixture成功不構成接觸可行域。下一研究價值是將碰前致動要求回饋末端規劃並測時序／估測偏差，不能直接把40ms常數當通用策略。完整配置、五次分母、原始資料與命令見[本輪紀錄](../../.agents/runs/m1_left_contact_recovery_01/README.md)；唯一進度仍在活動PLAN §0。
+
+
+## 2026-12-02：M2 禁碰部位與碰撞近似查核
+
+原scorer按body／contact-patch身份拒收，不代表實物損傷。147/230與後方合法接觸條同屬rk3576_body底部橫條；patch由最低平面自動抽取並擠出50µm。接觸附近proxy147截面角比原CAD左界外伸.327907mm，至原表面最近.162844mm且在外側，獨立幾何計算核實；實際MJB/OBJ誤差僅2.97e−9m。這是已確認局部額外覆蓋，不是本趟真實無碰的反事實證明，亦非230全體量測。優先檢查幾何可信度，不先放寬禁碰或用controller補償未驗證proxy邊界。原始FAIL、未校準接觸模型和V3的profile邊界保持。
+
+完整標註與載荷：`../../.agents/runs/m2_state_conditioned_entry_01/geometry_review/README.md`；無新物理步。
+
+## 2026-12-03：M2適用範圍與事件分支的局部避免
+
+絕對導航速度請求與速度cap須區分。request.50當趟末端vx.469009m/s的baseline/candidate皆完整
+接觸恢復續飛；候選6.415才生效，首觸已在6.4135，不能將首觸成功歸功於「碰前」補償。
+未調參的request.52及中等斜向四趟全部未接觸、完成原無接觸退出；保留0/4完整任務外推結果。
+
+事後追加request.48的實際末端vx.308761、vz−.047705，非新的高速入口。兩版補償前1356列
+state/estimate/commands/motors逐值同，6.78介入後candidate改變載荷：首觸後相同10ms法向
+衝量.016125→.012019N·s，峰力4.166→3.594N；首觸點法向速度反而略高。原filtered accel
+對固定hover殘差峰1.131→.929g，未改1g事件規則；baseline事件送達6.8188後因既有未支援
+guard停止，candidate原件無impact包，完整分離／恢復／4cm目標／2.005s保持通過。固定再跑
+一次2419列逐值同，final2.583mm。局部保留候選，但「避免觸發」與「能處理事件」是兩種能力；
+不能用guard停止證明物理不可恢復，也不能用未校準閾值的小margin外推硬體。
+
+導航父參考時間與查詢wall budget也須同時保留：下一拍fresh retry不增加同拍30ms預算；
+最後普通query先檢查BRAKE並保留派送餘量，可避免繼續試接觸直到無航跡可用。新凍結四趟
+確認的是原退出流程，非接觸成功。M2結案為局部改善可重現與明確適用限制，未自動啟動M3。
+來源：`../../.agents/runs/m2_state_conditioned_entry_01/README.md`及各批完整分母；歷史結果不變。
+
+## 2026-12-05：M4 共用接觸出口方案（PROPOSED，未實施／未批准）
+
+私有PX4試驗已證明當趟規劃、合格首觸、分離與1秒恢復保持能連續完成；它仍沒有共用接觸
+authority。現行 `rm27_exchange/handover.py` 的 live profile 明定 `NONCONTACT_DEVELOPMENT_ONLY`，
+`NonRLHandoverGate` 管 reference 與直接馬達 allocator；不能把現有租約改標為接觸／PX4控制。
+這是 M4 剩餘的正式接口工作，與增加私有試驗不同。使用者及 SPEC 要求重大共用接口變更先審查。
+
+建議批准的實作範圍是**新增、明示、僅限本機仿真的接觸接管 profile**：
+
+1. Receiver 預先註冊 `CONTACT_RECOVERY_SIMULATION_ONLY` 新scope；使用獨立identity及明示
+   `trusted=False`。舊NONCONTACT profile、歷史驗收與硬體接口不改；舊租約絕不能驅動接觸。
+2. 沿用 `HandoverProtocol` 的 REQUEST／ACCEPT／ACK／expiry／epoch revocation；新增獨立
+   contact reference ownership，適用已選定的target、完整terminal/recovery/continuation reference
+   及執行期間。未ACK、來源或父參考變更、超時、租約過期皆不得派送；不合成hover退路。
+3. 接到已有 `DirectCTBR` 與PX4 `ForceMapping` 出口；Non-RL擁有reference/CTBR產生，PX4擁有
+   rate loop與allocation。綁定binary、參數、軸轉換、thrust mapping、command cadence及命令推算
+   馬達歷史，禁止將native直接馬達adapter當成等價PX4內環。單一有效控制擁有者，每拍核對。
+4. 新研究來源只主張實際ODOMETRY sample timestamp、host receipt、epoch、100ms sample-age及
+   3s host TTL；每個informative channel acquisition/covariance仍UNKNOWN，不合成數值，不宣稱
+   M3 raw-impact anchor、校準可信狀態或實機資格。需新註冊schema/extension明確表示這個限制；
+   原嚴格channel/raw-time入口仍拒收缺失資料。此項是新研究profile的語義決策，不能暗改舊契約。
+5. 碰撞與任務驗收仍用 `rm27.contact_outcome.v1`，原phase、速度、姿態、錯面、空間、分離及
+   保持門檻不變。評分器只單向讀控制與native狀態，不能替控制器提供接觸或回穩觸發訊號。
+6. 驗證先測舊profile不變、新profile拒絕錯scope／target／epoch／parent／history／overlap／expired
+   ACK及mutation，再在相同私有物理配置做一次有完整租約記錄的連續PX4試驗。舊私有PASS不回填
+   新租約，也不因接口測試通就宣告整個M4/M5完成；仍需完整動作、續飛與適用範圍證據。
+
+本方案不含實機、參數寫入硬體、訓練、外部服務或發布。預計修改所有權為root Exchange的profile／
+adapter及相關tests、Non-RL的派送接線，必要schema只新增有版本的研究extension；不更改既有
+schema定義的原含義。原始物理證據在 `n1_long_fc1_px4_response_01/state_path/contact_followthrough_01`。
+在批准前只繼續現有授權的私有研究，正式scope維持不可執行。
+
+
+## 2026-12-05：完整私有 PX4 任務後的 M5 canonical audit
+
+`contact_hold_integral_01` 已在同一趟連續仿真完成 qualified contact、separation、stable recovery、4 cm continuation 與 2 s hold；`summary.json` 和 `contact_outcome.json` 是 PASS。這證明 private `rm27.contact_outcome.v1` 執行鏈可完成完整動作。
+
+M5 仍未正式完成：該趟的 `private_contact.formal_authority` 為 false，Exchange live scope 仍是 `NONCONTACT_DEVELOPMENT_ONLY`，而 Phase 3D canonical `ContactEvaluator` 尚未有對這份保存 PX4 trace 的 lossless conformant adapter。因此 Q_contact、Q_clearance、Q_separation、Q_stable、Q_complete 在 canonical evaluator 中都保持 `NOT_RUN_CANONICAL_MAPPING`；私有 scorer 的 PASS 不改名、不回填。完整 gap audit 在 `.agents/runs/n1_long_fc1_px4_response_01/state_path/contact_hold_integral_01/m5_canonical_authority_gap.json`。
+
+M4/M5 的最小正式方案仍是上一節的新增、版本化、僅限本機仿真的接觸租約 scope，配合 receiver-owned ACK/expiry/epoch/parent/history/mutation checks、canonical evaluator adapter/conformance tests，再以一趟新租約記錄的仿真驗收。這是共用 authority/interface 變更，未獲批准前不實作、不改舊 NONCONTACT scope。
+
+本輪先完成不改 shared authority 的 raw-trace 對照器：
+`state_path/contact_hold_integral_01/m5_canonical_mapping_audit.json`。它對
+`frames.jsonl.gz`、`contacts.json`、private `contact_outcome.json`、
+`summary.json` 及 registration 做 hash/結構檢查，逐項列出 private scorer 結果、
+canonical mapping status、coverage 和阻塞原因。結果是 Q_contact、Q_clearance、
+Q_separation、Q_stable、Q_complete 全部 `BLOCKED`，而不是把 private PASS
+改名為 canonical PASS；其中 clearance 的主要缺口是保存輸出沒有可供 canonical
+消費的逐 physics interval forbidden/continuous-clearance stream。腳本執行與
+assertions 均通過。這只收斂 M5 審查證據，未修改 Exchange scope 或 evaluator。
+
+另外以同一份輸入生成 `m5_blocked_evaluation_candidate.json`：它符合現有
+`EpisodeEvaluationResult` schema，並通過 semantic aggregation；五個 Q 都是
+明確 `BLOCKED`、coverage 不完整、私有 identity 保留。這個檔案只作 adapter
+conformance witness，不能當成 canonical flight result。
+
+## 2026-12-05：碰後阻尼、數值氣壓模型與位置保持的不同限制
+
+在原ASM2／PX4／outcome-v1鏈中，僅以同sample的估測body-rate error加回授，不能由無碰撞安穩
+推論碰後恢復。whole-flight gain.3試驗漏觸（最小保存pad-plane gap+.985mm），但只在規劃恢復
+起點用40ms smoothstep啟用.3的版本，實際合格接觸、離板、原1s穩定保持通過。保存相同估測
+輸入時碰前commands逐值不變；不同初始化的實際飛行並非exact-prefix pair。排程不是碰撞偵測。
+
+後段高度下降的原因可直接對照原始來源：SensorProducer只有hydrostatic pressure＋.002hPa
+噪聲，沒有下洗壓力；PX4在近板時啟用ground-effect，`EKF2_GND_EFF_DZ=4`把負baro innovation
+置零。rawbaro仍隨實際高度下降，估測卻維持原高度。只在此數值感測profile設DZ=0後，實際
+接觸／恢復仍通，末高度對目標由−30.5mm改善至+1.42mm，晚期零innovation75/77變0/77。
+這是仿真感測假設與估測器處理的一致性修正，不能當成實機地面效應參數建議。
+
+橫移後位置保持仍有兩層：6/4→10/6、200ms漸入的continuation gain，使估測追蹤RMS
+11.15→4.48mm，但實際RMS10.41→10.49mm，原1cm／2s完整驗收仍FAIL。前一趟的末實際
+誤差7.83mm不等於連續2s保持；新一趟末誤差14.90mm，估測卻認為已完成。此gain保留為
+未升格的局部追蹤候選，不宣稱完整任務改善；沒有以GT偏移補償目標或放寬gate。
+
+另一機制是旋轉／平移時下視射線跨越不同高度結構，EKF地形距離與感測不一致。某次恢復
+rawdepth1.020m時EKF預測.614m，raw.246m時預測.628m，對應flow換算速度偏差；有效光流
+仍被融合。光流噪聲參數已有.05rad/s程式floor，調更小參數不能解決距離尺度。停止後，僅
+flow速度不能觀測已累積的絕對水平位移；需先避免錯誤累積，或引入有明示來源的目標觀測。
+此處還不是上游bug或所有flow-only控制不可能的證明，下一步應查range validity／地形更新
+與視線幾何，而非繼續加大controller gain。
+
+原件集中在`../../.agents/runs/n1_long_fc1_px4_response_01/state_path/`的
+`contact_rate_damping_01`、`contact_recovery_damping_01`、`contact_baro_deadzone_01`及
+`contact_hold_tracking_01`。每趟有原命令、實際motor state、PX4 ULog、native事件與分項判定；
+`contact_rate_damping_01/analyze.py <batch>`重現比較圖及氣壓診斷。這些都是同族開發試驗，
+formal authority仍false，不代表M4正式接線或M5完成。所有原FAIL、模型與數值門檻保持。
+
+
+## 2026-12-05：合格接觸窗口、轉姿時機與恢復動量必須一起規劃
+
+HEIGHT-BEFORE-FLOW私有韌體（完整height fusion後才flow，含baro次序）編譯及26原EKF測試通過，
+但實際229.306wall的連續飛行漏觸，不能由後段較小定位誤差宣稱碰後改善。原模型360個pad頂點
+顯示最小間隙+2.705mm；預定恢復開始時估測已進板約3.955mm，而實際仍在板外，法向位置估測差
+約6.625mm。相對各自恢復起點−79ms，參考間隙同為4.155mm；兩趟實際間隙差4.244mm中，COM
+追蹤差約3.845mm，姿態差約.399mm。不同初始化／接管時間，不稱完全同狀態因果配對。
+
+原.065m/s法向速度在1.5m/s²退離加速度下只有1.408mm停止距離，接觸結果對幾毫米誤差敏感。
+提高速度與深度要同步提早對齊：.1m/s／3mm例的拒收是首觸前20ms墊面間隙差106.4µm超原50µm，
+不是機殼先碰或tracker需求。另.1m/s／2mm例雖把整個名義穿越延長92.6→177ms，原允許首觸時窗
+卻35.97→32.48ms；增加部分在恢復開始後，不能當合格接觸窗口。所有原判定保持。
+
+.11m/s／4mm／70ms對齊／1m/s²normalacc可通原terminal物理條件。重配恢復終點／時間後，
+名義速度.9247m/s、request5.7518rad/s也通，但真實模型的collision-only查詢確認20.498948s
+機殼proxy01與非目標35380重疊，非保守checker誤報。幾何清空必須與回正時機共同處理。
+
+純法向推力prefix能延後旋轉、部分候選清空幾何，但27.5°對齊期間仍受約4.53m/s²沿板重力；
+75ms增加約.34m/s沿板速度。20ms升降還與40ms馬達逆模型衝突，出現負／過大collective。
+放慢40/25/40ms脈衝可改善馬達界，卻未改善速度／rate問題：同5參數重配最佳仍1.3356m/s、
+8.2409rad/s。該試驗分支已撤回、patch和原始負結果保留。兩個prefix的4/5階數值接縫另未達
+原C5殘差要求，不能當合格接縫；p/v/a/j保存曲線已單獨核對。下一方向是讓推力方向隨淨空形成
+同步回正制動，給恢復中間狀態更多自由度，並保留原接觸／空間／致動／deadline門檻；這不是
+固定順序的普遍不可行證明。
+
+證據：本機活動目錄n1_long_fc1_px4_response_01/state_path/contact_range_before_flow_01與
+contact_window_01。後者21queries（含1診斷）、444數值評估、679collision-only poses，0Native。
+
+## 2026-12-05：M5 private interval-stream adapter retry-02
+
+在不改 Exchange formal authority 或任何 contact/recovery threshold 的前提下，補上
+`GreenGuidance.strict_clearance` 的整合初始化，並修正 simulator-owned adapter 對 private
+PX4 outcome 欄位的映射：當 top-level boolean/time 缺席時，使用
+`contact_outcome.separation_s`、`contact_outcome.recovery.passed` 和
+`contact_outcome.recovery.start_s`；明示 top-level 欄位仍優先。focused state/contact/adapter
+regression 為 297 passed，adapter-only 為 5 passed。
+
+新登記 `state_path/contact_m5_native_adapter_02/` 先以 0 physics preflight 通過，再執行唯一一趟
+native `path_inverse`。同一 142 g ASM2/MuJoCo/PX4 private configuration 下，20.4227 s qualified
+contact、20.7575 s separation、21.4474–22.4474 s stable recovery、4 cm continuation 及
+23.868–25.868 s 2 s hold 通過，endpoint error 5.983 mm。`path_inverse/contact_intervals.jsonl.gz`
+有 258680/258680 連續 native intervals，scope 是
+`ALL_REGISTERED_COLLISION_GEOMETRY`，metric 是
+`CONTINUOUS_NATIVE_COLLISION_PREDICATE`，frame/clock 為 `RM27_NWU_FLU` /
+`MUJOCO_NATIVE_LOCKSTEP`，SHA-256 為
+`d033ddd3d803024d8f989f7a31b1e30fd2ed2f82e8fdb7eeb11941cec79ae057`。
+
+`canonical_evaluation.json` 通過 schema validation，Q_contact、Q_clearance、Q_separation、
+Q_stable、Q_complete 全部 PASS。這是完整 receiver-owned stream 的 canonical-shaped private
+simulation mapping evidence；registration 仍是 `CONTACT_RECOVERY_SIMULATION_ONLY`、
+`truth_for_control=false`、`formal_authority=false`，不能稱作硬體、正式 source-family authority
+或 shared deployment qualification。retry-01 的 attribute failure、canonical_stream_01 的
+estimator failure、canonical_stream_02 的 rate failure 及歷史 `contact_hold_integral_01` 均保留。
+
+### 2026-12-05：adapter identity correction and private lease witness
+
+事後 audit 發現上述舊 `canonical_evaluation.json` 的 Q PASS 使用了 generic synthetic template 的
+metadata/provenance/identities，而且把 native `RM27_NWU_FLU` 直接放進 canonical `NED/FRD` record；
+這不符合 D3 的明示 frame registration 要求。保留該檔案作 template-v1 歷史產物，不把它當最新
+lossless mapping。
+
+`components/rm27_sim/rm27_sim/evaluation/contact_adapter.py` 現在要求 receiver-side
+`frame_registration.json`，明確綁定 `RM27_NWU_FLU → RM27_NED_FRD`、同一
+`MUJOCO_NATIVE_LOCKSTEP`、epoch 0、`[0,25.868]` validity interval，對接觸點與法向量做註冊的
+axis-only world transform。缺少 registration 時 Q 全部 fail-closed；adapter 同時保留
+retry-02 的 run/source/model/geometry/profile/scorer/simulator/controller/allocator/config identity、
+估測與 synthetic lineage、contact-simulation extension 及 `formal_authority=false`。
+
+新輸出 `canonical_evaluation_lossless_v2.json` 以該 frame registration 通過 schema 與 semantic
+aggregation，五項 Q 均 PASS；stream 仍為 258680 contiguous rows，SHA
+`d033ddd3d803024d8f989f7a31b1e30fd2ed2f82e8fdb7eeb11941cec79ae057`。本輪 focused state/contact/
+adapter regression 為 **298 passed**，contact handover contract 為 **6 passed**。
+
+`private_lease_witness.json` 現為 `PRIVATE_SIMULATION_IDENTITY_PASS_AUTHORITY_BLOCKED`：identity、
+frame、stream 與 canonical Q mapping PASS，但 `phase_records=[]`、`admitted_snapshot=false`、
+`formal_authority=false`。retry-02 native trace 沒保存 receiver-owned EstimatedState Snapshot 或
+REQUEST/ACK/COMMIT/CLOSE phase history；因此它仍是可重現的 receiver-owned simulation evidence，
+不是 formal/shared authority。這是 M4/M5 正式出口尚未完成的唯一明確缺口；補上需把 protocol 真正
+接進新的受控 bench/registration，不能由事後 witness 冒稱已發生。
+
+### 2026-12-05：receiver-owned lease retry-03
+
+新登記 `state_path/contact_m5_native_lease_03/` 在同一 ASM2／PX4／感測／scorer 身份下完成 0-physics
+preflight 與唯一一趟 native `path_inverse`。20.3559 s 合格首觸、20.6942 s 分離、21.4074–22.4074 s
+穩定恢復通過；後續 4 cm continuation 因 `TERMINAL_REFERENCE_SUPPORT_EXPIRED` 未完成，故不能稱
+完整任務 PASS。這保留了接觸到恢復的正證據，也保留續航失敗的原始原因。
+
+`contact_lease_witness.json` 以 admitted `EstimatedState` 保存真正的
+`REQUEST → ACCEPT → ACK → COMMIT → DISPATCH ×4 → CLOSE`；stream 為 268040/268040 rows，SHA
+`7b525a3ddea164be013a2177d59b53337d24ee8c4663b1c8df8cec606871bd49`。lease audit PASS，但 scope 仍是
+`CONTACT_RECOVERY_SIMULATION_ONLY`、`truth_for_control=false`、`formal_authority=false`。adapter 的
+五項 Q 是 canonical mapping PASS，其中 Q_complete 不包含失敗的 continuation hold；不得把它寫成
+完整飛行能力或 shared/hardware qualification。
+
+### 2026-12-05：實機 ULog 可視化
+
+唯讀解析 `data/flight_logs/data/2026-11-18_asm2-142g_1115_2/1115_2.ulg`，產出
+`artifacts/real-flight-visualization-1115_2/real-flight-1115_2.html` 與 `.png`。來源是 ASM2 142 g、
+MicoAir H743 V2、PX4 v1.17.0，130.240225 s／36879 samples，SHA-256
+`c40f5a0497d5989000c8b7a1f2dc1aff5e2e1a5b4a7ac7a095912486c56c4ff9`。圖只顯示實機位置、速度、姿態、
+馬達命令、range/flow quality 及 estimator innovation；該 ULog 沒有目標接觸、分離或恢復 scorer
+事件，因此是硬體遙測觀察，不是本輪接觸任務證據。

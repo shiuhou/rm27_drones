@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 import math
 import os
+import re
 from pathlib import Path
 import termios
 import time
@@ -54,13 +55,41 @@ class SerialPort:
         os.close(self.fd)
 
 
+def rest_observation(report, requested_at, now, ttl, boot_offset):
+    """Return the conservative expiry of an explicit stationary PX4 sample."""
+    if report.count(b"TOPIC: estimator_status_flags") != 1:
+        return None
+    body = report.split(b"TOPIC: estimator_status_flags", 1)[1]
+    stamp = re.findall(rb"(?m)^ +timestamp: (\d+) \(([0-9.]+) seconds ago\)\s*$", body)
+    sample = re.findall(rb"(?m)^ +timestamp_sample: (\d+) \(\d+ us before timestamp\)\s*$", body)
+    rest = re.findall(rb"(?m)^ +cs_vehicle_at_rest: (True|False)\s*$", body)
+    if len(stamp) != 1 or len(sample) != 1 or rest != [b"True"]:
+        return None
+    published, age = stamp[0]
+    try:
+        lag = (int(published) - int(sample[0])) / 1e6
+        expiry = requested_at + ttl - float(age) - lag
+    except (ValueError, OverflowError):
+        return None
+    expiry = min(expiry, boot_offset + int(sample[0]) / 1e6 + ttl)
+    return expiry if lag >= 0 and requested_at <= now <= expiry else None
+
+
+REST_QUERY = b"\nlistener estimator_status_flags -n 1\n"
+
+
+FLOW_TOPICS = (("estimator_status_flags", "cs_opt_flow"), ("vehicle_local_position", "xy_valid"))
+FLOW_QUERIES = tuple(f"\nlistener {topic} -n 1\n".encode() for topic, _ in FLOW_TOPICS)
+
+
 class FlightLink(Telemetry):
-    allowed = {**Telemetry.allowed, "COMMAND_LONG": mav.MAVLink_command_long_message,
+    allowed = {**Telemetry.allowed, "SERIAL_CONTROL": mav.MAVLink_serial_control_message, "COMMAND_LONG": mav.MAVLink_command_long_message,
                "SET_POSITION_TARGET_LOCAL_NED": mav.MAVLink_set_position_target_local_ned_message,
                "SET_ATTITUDE_TARGET": mav.MAVLink_set_attitude_target_message,
                "PARAM_REQUEST_READ": mav.MAVLink_param_request_read_message}
     observed = frozenset(("HEARTBEAT", "LOCAL_POSITION_NED", "ATTITUDE", "ESTIMATOR_STATUS",
-                          "EXTENDED_SYS_STATE", "SYS_STATUS", "RC_CHANNELS", "ODOMETRY"))
+                          "EXTENDED_SYS_STATE", "SYS_STATUS", "RC_CHANNELS", "ODOMETRY",
+                          "DISTANCE_SENSOR"))
     rate_packet_fields = ("time_boot_ms", "target_system", "target_component", "type_mask", "q",
                           "body_roll_rate", "body_pitch_rate", "body_yaw_rate", "thrust")
 
@@ -97,6 +126,11 @@ class FlightLink(Telemetry):
         self.rate_thrust_limit_rad_s = rate_thrust_limit_rad_s
         self.execute, self.settings = execute, settings
         self.samples = {}
+        self.rest_query_at = None
+        self.rest_expiry = None
+        self.rest_buffer = bytearray()
+        self.flow_fields = {}
+        self.flow_index = -1
         self.clock_offsets = {}
         self.timing_rejections = 0
         self.identity = IdentityAdmission(admission) if admission is not None else None
@@ -106,6 +140,10 @@ class FlightLink(Telemetry):
         allowed = {"HEARTBEAT", "COMMAND_LONG", "SET_POSITION_TARGET_LOCAL_NED"} if execute else set()
         if self.identity:
             allowed.update(("COMMAND_LONG", "PARAM_REQUEST_READ"))
+        loopback_query = (not self.serial and settings.flow_transition_enabled and
+                          all(self.endpoint(link[key])[0] == "127.0.0.1" for key in ("bind", "peer")))
+        if (self.serial or loopback_query) and self.identity and settings.near_ground_gate_enabled:
+            allowed.add("SERIAL_CONTROL")
         if timesync is not None:
             allowed.add("TIMESYNC")
         if rate_thrust_limit_rad_s is not None:
@@ -183,16 +221,58 @@ class FlightLink(Telemetry):
             for message in self.identity.requests(self.system, self.component, now_s):
                 self.send(message)
 
+    def request_rest(self, now):
+        if ("SERIAL_CONTROL" not in self.allow_tx or self.sock is None or self.heartbeat is None
+                or not 0 <= now * 1e9 - self.heartbeat < self.ttl):
+            return
+        if self.rest_query_at is not None and now - self.rest_query_at < (.18 if self.settings.flow_transition_enabled else .5):
+            return
+        self.rest_buffer.clear()
+        query = REST_QUERY
+        if self.settings.flow_transition_enabled:
+            self.flow_index = (self.flow_index + 1) % len(FLOW_TOPICS)
+            query = FLOW_QUERIES[self.flow_index]
+        packet = mav.MAVLink_serial_control_message(
+            mav.SERIAL_CONTROL_DEV_SHELL, mav.SERIAL_CONTROL_FLAG_RESPOND, 0, 0,
+            len(query), query.ljust(70, b"\0"))
+        if self.send(packet):
+            self.rest_query_at = now
+
     def reset_epoch(self):
         super().reset_epoch()
         self.samples.clear()
         self.clock_offsets.clear()
+        self.flow_fields.clear()
+        self.rest_query_at = self.rest_expiry = None
+        self.rest_buffer.clear()
         if self.identity:
             self.identity.reset(self.epoch)
 
     def observe(self, message, now):
         kind = message.get_type()
         identified = (message.get_srcSystem(), message.get_srcComponent()) == (self.system, self.component)
+        if kind == "SERIAL_CONTROL" and identified and self.rest_query_at is not None:
+            if (message.device == mav.SERIAL_CONTROL_DEV_SHELL and 0 < message.count <= 70 and
+                    message.flags & mav.SERIAL_CONTROL_FLAG_REPLY and len(self.rest_buffer) < 8192):
+                self.rest_buffer.extend(bytes(message.data[:message.count]))
+                offset = self.clock_offsets.get("LOCAL_POSITION_NED")
+                if self.settings.flow_transition_enabled and offset is not None and self.flow_index >= 0:
+                    topic, field = FLOW_TOPICS[self.flow_index]
+                    header = b"TOPIC: " + topic.encode() + b"\n"
+                    body = bytes(self.rest_buffer).partition(header)[2]
+                    stamp = re.search(rb"(?m)^ +timestamp: (\d+) ", body)
+                    value = re.search(rb"(?m)^ +" + field.encode() + rb": (True|False)\r?\n", body)
+                    if stamp and value:
+                        sample_time = int(stamp[1]) / 1e6 + offset
+                        if sample_time <= now / 1e9:
+                            self.flow_fields[field] = value[1] == b"True", sample_time
+                    return
+                if offset is not None and re.search(rb"\n +cs_vehicle_at_rest: (True|False)\r?\n", self.rest_buffer):
+                    self.rest_expiry = rest_observation(bytes(self.rest_buffer), self.rest_query_at,
+                                                        now / 1e9, self.settings.estimator_ttl_s, offset)
+            return
+        if kind == "DISTANCE_SENSOR" and self.settings.flow_transition_enabled and message.orientation != mav.MAV_SENSOR_ROTATION_PITCH_270:
+            return
         previous = self.samples.get(kind) if identified else None
         timestamp = getattr(message, "time_boot_ms", getattr(message, "time_usec", None))
         reset_required = bool(previous and kind == "ODOMETRY" and
@@ -236,10 +316,13 @@ class FlightLink(Telemetry):
             self.samples[kind] = message, now / 1e9
 
     def state(self):
-        state = FlightState(epoch=self.epoch)
+        state = FlightState(epoch=self.epoch, at_rest=self.rest_expiry is not None and time.monotonic() <= self.rest_expiry)
+        for field, (value, stamp) in self.flow_fields.items():
+            setattr(state, field, value)
+            state.receipts[field] = stamp
         names = {"HEARTBEAT": "heartbeat", "LOCAL_POSITION_NED": "position", "ATTITUDE": "attitude",
                  "ESTIMATOR_STATUS": "estimator", "EXTENDED_SYS_STATE": "landed",
-                 "SYS_STATUS": "battery", "RC_CHANNELS": "rc"}
+                 "SYS_STATUS": "battery", "RC_CHANNELS": "rc", "DISTANCE_SENSOR": "distance"}
         for kind, (message, received) in self.samples.items():
             if kind in names:
                 state.receipts[names[kind]] = received
@@ -257,8 +340,9 @@ class FlightLink(Telemetry):
                           if all(math.isfinite(value) for value in (message.roll, message.pitch)) else float("nan"))
                 state.tilt = math.acos(max(-1., min(1., cosine))) if math.isfinite(cosine) else float("nan")
             elif kind == "ESTIMATOR_STATUS":
-                # PX4 1.17 also sets CONST_POS_MODE at rest with valid aiding.
-                # Its PRED_POS_HORIZ_REL bit explicitly reports active horizontal aiding.
+                state.estimator_flags = message.flags
+                state.pred_pos_horiz_rel = bool(message.flags & mav.ESTIMATOR_PRED_POS_HORIZ_REL)
+                # CONST_POS_MODE also covers synthetic position aiding. Keep rest unconfirmed.
                 state.navigation_valid = (message.flags & NAVIGATION_FLAGS == NAVIGATION_FLAGS and
                                           not message.flags & (mav.ESTIMATOR_GPS_GLITCH | mav.ESTIMATOR_ACCEL_ERROR))
             elif kind == "EXTENDED_SYS_STATE":
@@ -268,6 +352,11 @@ class FlightLink(Telemetry):
                 prearm = mav.MAV_SYS_STATUS_PREARM_CHECK
                 # PX4 reports can_arm_mode_flags through health only, not enabled.
                 state.prearm_ok = bool(message.onboard_control_sensors_health & prearm)
+            elif kind == "DISTANCE_SENSOR":
+                state.distance_m = message.current_distance / 100.
+                state.distance_valid = (math.isfinite(state.distance_m) and
+                                        message.current_distance >= message.min_distance and
+                                        message.current_distance <= message.max_distance)
         status, rc = self.samples.get("SYS_STATUS"), self.samples.get("RC_CHANNELS")
         if status and rc:
             flag = mav.MAV_SYS_STATUS_SENSOR_RC_RECEIVER
@@ -277,6 +366,12 @@ class FlightLink(Telemetry):
         return state
 
     def send(self, message):
+        if type(message) is mav.MAVLink_serial_control_message:
+            if (message.device != mav.SERIAL_CONTROL_DEV_SHELL or message.flags != mav.SERIAL_CONTROL_FLAG_RESPOND
+                    or message.baudrate or message.timeout or not any(message.count == len(q) and bytes(message.data) == q.ljust(70, b"\0")
+                               for q in (REST_QUERY, *FLOW_QUERIES))):
+                self.blocked += 1
+                return False
         if type(message) is mav.MAVLink_set_attitude_target_message:
             packet = {name: getattr(message, name) for name in self.rate_packet_fields}
             thrust_body = getattr(message, "thrust_body", (0., 0., 0.))
@@ -459,6 +554,8 @@ def operate(config, settings, *, execute=False, seconds=5., output=None, mission
                         input_status = before_step()
                     now = time.monotonic()
                     stable_since = mission.stable_since if mission else None
+                    if settings.flow_transition_enabled:
+                        link.request_rest(now)
                     link.request_identity(now)
                     identity = link.identity_status(now)
                     if execute and identity["status"] != "PASS" and not admitted:

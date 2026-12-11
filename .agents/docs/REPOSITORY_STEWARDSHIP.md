@@ -30,3 +30,9 @@
 使用者暫停長程 goal，另外要求檢查該 goal 以來的程式。root 與三代理只讀核對 `onboard/.agents/runs/autonomy_01/baseline.json`、`before/`、實際入口與引用，沒有把其他任務的 dirty WIP 算入。本次涵蓋機載任務／時鐘／傳輸、PX4／Sim fixture、G0 規劃接點及本任務產物；不代表全倉稽核。具體 AUD-01～06、保留理由與暫停接點留在原 `onboard/.agents/plans/PLAN.md` §0，對外摘要為 `handoff_to_chatgpt.md`。
 
 確認少量可收斂的重複運算／I/O／分支，沒有整套平行控制器。未驗證 batch 已接到工作樹呼叫路徑，物理比較仍 NOT_RUN；舊 `native_performance.py` 不是其現有收據的完整重現入口，不得直接覆寫。不同 frozen wheels、失敗證據與 `before/` 歸屬快照 KEEP；15 個 `.pyc` 為可再生清理候選，實際未刪。候選 engine symlink 依賴 MuJoCo build，不能整目錄刪除。沒有修改 production、Git index／HEAD 或執行測試；恢復 goal 需使用者指示。
+
+## 2026-12-11 f8b0 任務交付與主倉保留
+
+使用者授權提交與整合。工作樹分支codex/rk3576-mission-integration-20261211，四個功能／文件提交00b44c5、bd69656、d08181b、b5b51d0已快轉至主repo astra/research。並行50599af保持。
+主repo123個原變更檔與源135個變更檔已保存tar／hash／diff；實際stash時新增的M20段落亦保留。13檔預演衝突經解決，主repo原first_flight程式／測試仍作未提交覆蓋；本次沒有操作dirty子模組或gitlinks。備份refs/backup/rm27-main-before-20261211、refs/backup/rm27-main-at-merge-20261211和stash d8c8a403b4237cb2393d1339d371fdd41619112a KEEP，不在本次刪除。
+本地核對與解衝突紀錄位於f8b0的.agents/runs/merge-delivery-20261211；原始飛行證據保持artifacts，不提交大檔、不刪源工作樹。Source Onboard450 PASS／45 SKIP、Non-RL430 PASS；主repo目標回歸Non-RL433 PASS、機載188 PASS／1既有source-lock FAIL。廣域契約缺資料／source identity失敗未掩蓋。沒有push；後續若清理備份須另核對當時工作與保留需求。

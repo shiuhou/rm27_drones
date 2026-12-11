@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "$0")"
+usage() { echo 'mission {hover|forward|roundtrip|green_standoff} {verify|status|check|dry-run|run --execute}' >&2; exit 2; }
+case ${1:-} in
+  hover) cfg=ground_flow_hover.json ;;
+  forward) cfg=forward_hover.json ;;
+  roundtrip|green_standoff) cfg=$1.json ;;
+  *) usage ;;
+esac
+action=${2:-}
+if [[ $action == run ]]; then
+  [[ ${3:-} == --execute ]] || usage
+  if [[ $# != 3 ]]; then
+    [[ $# == 5 && $4 == --observation ]] || usage
+  fi
+else
+  [[ $# == 2 ]] || usage
+fi
+sha256sum --quiet -c SHA256SUMS
+python3 -c 'from pymavlink import mavutil; from serial import Serial'
+echo "任務 $1 | 版本 $(sha256sum SHA256SUMS | cut -c1-12)"
+case $action in
+  verify) echo '校驗通過'; exit 0 ;;
+  check|status|dry-run|run) ;;
+  *) usage ;;
+esac
+device=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["device"])' "$cfg")
+exec 9>"${XDG_RUNTIME_DIR:-/tmp}/rm27-${device##*/}.lock"
+flock -n 9 || { echo "串口正在使用" >&2; exit 1; }
+if fuser "$device" >/dev/null 2>&1; then echo "串口正在使用" >&2; exit 1; fi
+case $action in
+  check|status) exec python3 -u simple_hover.py "$action" --config "$cfg" ;;
+esac
+out=$(mktemp -d "$PWD/flight.XXXXXXXX")
+cp SHA256SUMS "$out/"
+python3 - "$cfg" "$out/config.json" "$action" <<'PY'
+import json, sys
+from pathlib import Path
+cfg = json.loads(Path(sys.argv[1]).read_text())
+cfg["execution_enabled"] = sys.argv[3] == "run"
+Path(sys.argv[2]).write_text(json.dumps(cfg, indent=2) + "\n")
+PY
+echo "飛行紀錄 $out"
+args=(run --config "$out/config.json" --output "$out")
+if [[ $action == run ]]; then
+  args+=(--execute)
+  if [[ $# == 5 ]]; then args+=(--observation "$5"); fi
+fi
+exec python3 -u simple_hover.py "${args[@]}"

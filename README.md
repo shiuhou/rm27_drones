@@ -65,7 +65,7 @@ components/
 RM27 studies UAV visual perception and autonomous flight simulation, including
 VO/VIO, detection, tracking, visual servoing, motion planning and reinforcement
 learning. The user clarified this research positioning on 2026-11-12.
-"Armor plate" names the target object; the contact task studies prescribed-attitude
+"Target contact plate" names the physical contact surface; the contact task studies prescribed-attitude
 contact, separation and recovery. See the authoritative
 [research positioning and terminology](docs/INTEGRATION.md#research-positioning).
 
@@ -73,7 +73,7 @@ contact, separation and recovery. See the authoritative
 
 Research source: `RM27 无人机组开发文档 (2).pdf`, SHA-256
 `d4526f85248623ada0a7c64e120184c8b6838dae215593ea034ee6e8825c437e`.
-The current research goal is for a UAV to identify a fixed target armor plate
+The current research goal is for a UAV to identify a fixed target contact plate
 through vision, then make controlled contact with a designated underside pad at a
 prescribed attitude relative to the plate. The mission includes separation,
 recovery of stable flight and state estimation, and visual reacquisition for
@@ -96,7 +96,7 @@ Interface contract and commands: [docs/INTEGRATION.md](docs/INTEGRATION.md#cross
 TargetEstimate v2 `estimate` (or null for loss) plus receiver `now_us`, then calls
 UAVGuidance. It preserves prediction and accounts for transport age; `require_pose`
 is refused for bearing-only input. It returns guidance state/command, rejection
-reason and capability, never a fabricated range or armor pose. No aircraft is actuated.
+reason and capability, never a fabricated range or contact-plate pose. No aircraft is actuated.
 The tested assumptions and source identities are in `configs/interface_exchange.json`
 and `configs/interface_sources.json`; acceptance evidence is indexed in [report.md](report.md).
 
@@ -136,7 +136,7 @@ SLAM workspace snapshots are independent research trees and are not part of
 the normal root edit path.
 
 RoboMaster 2027 simulation and research workspace. The green light above the target
-armor plate is a visual landmark. The historical round-trip baseline includes
+contact plate is a visual landmark. The historical round-trip baseline includes
 departure, plate contact, recovery and return to the assigned dock slot. Its
 scope and evidence are indexed in [the milestone gates](docs/MILESTONES.md).
 

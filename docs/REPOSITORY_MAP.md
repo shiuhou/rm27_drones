@@ -47,7 +47,6 @@ upstream or use its board measurements as current qualification.
 | `/home/shiuhou/Projects/archive/nested_legacy_workspaces_20261016/rm27_drones_legacy/` | Archived PX4, old RM27 and standalone ArduPilot reference workspace | Historical/reference owner | Contains independent repositories | Archive only; not a current runtime path |
 | `/home/shiuhou/Projects/archive/nested_legacy_workspaces_20261016/rm27_drones_slam*/` | Archived SLAM worktree snapshots | Historical/reference owner | Independent snapshots | Archive only; use `components/rm27_slam` or `components/rm27_vio` |
 | `research/astra/` | Observation-only terminal-guidance research | Astra research | No | Yes, as a whole research package |
-| `research/Darts/` | Simplified dart trajectory and CAD collision-path experiment | Darts research | No | Yes, as a whole research package |
 | `research/se3_radio_starter/` | SE3 controller, MuJoCo and radio-input reproduction package | SE3 research | No | Yes, as a whole research package |
 | `rm27/perception/vision/` | Integration / compatibility interfaces and historical M3C/OS04A10 / MaixCAM2 material; current Linux detector is in RK3576 Tracking | RM27 perception | Contains historical `rm27_tracking_m3c` Git checkout | Preserve original source and reproduction paths |
 | `rm27/autopilot/vendor/` | External ArduPilot and Gazebo plugin checkouts used by the root launchers | RM27 autopilot | Yes, Git submodules | Move only with `.gitmodules` and launcher path updates |
@@ -120,3 +119,7 @@ Current migration boundaries and retained compatibility obligations are maintain
 
 Do not infer a clean repository from this map. Check root and nested Git status
 separately before moving or deleting anything.
+
+## Onboard / Non-RL 雙向入口
+
+跨線閱讀、可復用符號、實際調用與驗證邊界統一見 [協作索引](INTEGRATION.md#onboard-non-rl-cooperation)。本地活動計畫／raw artifacts 可能未隨工作樹提供，不能把文件引用當成已取得原始證據。

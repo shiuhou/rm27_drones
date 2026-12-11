@@ -1,0 +1,7 @@
+{
+  "device": "/dev/ttyS6",
+  "baud": 921600,
+  "system_id": 1,
+  "component_id": 1,
+  "min_battery_voltage_v": 6.6
+}

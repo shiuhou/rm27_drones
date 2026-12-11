@@ -1,5 +1,7 @@
 # Real-aircraft configuration and hardware evidence
 
+2026-12-03 10:27 America/New_York current camera: user-selected Frank-S V1 AR0234, CAM0, drawing 22-pin/two data lanes/1920×1080; user-reported HFOV112°/DFOV120° are not calibrated intrinsics. The matching-BSP driver and diagnostic boot have been built and deployed with readback, but actual chip ID, monochrome/color revision, external electrical interface and frames remain unqualified. See [AR0234 build/deployment evidence](notes/openvins_camera_selection.md). Earlier OS04A10 selection/results are historical.
+
 ## Current direction and configuration identities
 
 As of 2026-11-11, RK3576 is the only active RM27 onboard platform; M3C is no
@@ -129,6 +131,86 @@ resolution of the discrepancies below. They do not block this file intake.
 | 5, IMU | U501 **ICM-45686**, SPI3_M0 (SCK GPIO3_A0, MOSI GPIO3_A1, MISO GPIO3_A2, CS0 GPIO3_A3); INT1 to GPIO2_D7. VDD/VDDIO use `+3V3_EXT`. Pin 9 INT2/FSYNC/CLKIN is NC. | This identifies the intended IMU, not the fitted part or a working raw-data producer. Verify identity, driver, FIFO/sample timestamps, interrupt configuration and axes. INT1 wiring alone does not prove timing; missing FSYNC wiring does not by itself rule out VIO. |
 | 5, UART | UART6_M0 on J501: 1=`+3V3_EXT`, 2=GND, 3=core TX, 4=core RX. | Confirm the physical pin orientation, I/O level and BSP console assignment. UART6 is not established as the boot console; pin 1 is not USB 5 V. |
 | 6, power | CN2 pins 1/2=GND, 3/4=`VIN_EXT` in the drawing. TPS566238P supplies nominal 5 V; TPS62903 supplies nominal 3.3 V. | The stated 5–8.4 V input range and 5.5 A power-stage target are design claims, not measured board limits or first-power settings. Confirm actual connector orientation and populated parts. |
+
+### rk1 IMU connection inventory — 2026-12-02
+
+Read-only inspection on V0, boot `1ba7f65f-b9bb-47d8-bb10-b3c8f77af871`,
+confirmed kernel 6.1.141 and full boot hash
+`339a22734f044370d3ca948dbc8991135a83cbd0e81641dae51b3ccde47ccadd`.
+In this inventory the schematic ICM-45686 had **not** been identified on the bus;
+the later bounded probe/capture below supersedes that identity status. SPI3
+(`/spi@2ad20000`) is disabled with no sensor child; Linux has no SPI masters,
+SPI devices or spidev nodes in this configuration.
+
+| Schematic IMU signal | Pin | Observed pinmux owner |
+|---|---|---|
+| SCK | GPIO3_A0 | UART3, `2ad60000.serial` |
+| MOSI | GPIO3_A1 | UART3, `2ad60000.serial` |
+| MISO | GPIO3_A2 | CAN1, `2ac10000.can` |
+| CS0 | GPIO3_A3 | CAN1, `2ac10000.can` |
+| INT1 | GPIO2_D7 | Unclaimed |
+
+UART3 and CAN1 are enabled and bound. ttyS3 has no reader and its getty is
+inactive in this snapshot; CAN1 appears as Linux `can0`, DOWN/STOPPED. Those
+states do not release pinmux or prove the peripherals are physically unused.
+SPI3's default pinctrl also requests **CS1 on GPIO2_D7**, conflicting with the
+schematic IMU INT1. A later configuration must use CS0 only and preserve INT1;
+simply enabling SPI3 with its defaults is insufficient.
+
+Rockchip SPI, spidev and IIO support are built in, but no ICM/INV SPI driver
+or matching IMU module was found; the available ST LSM6DSX driver does not
+establish ICM-45686 support. The sole IIO device is `2ae00000.adc`, not an IMU.
+Inventory is complete; chip identity is NOT_READ and raw sampling is BLOCKED
+by bus/pinmux/driver integration. This does not diagnose a failed physical IMU.
+No register access, driver load, DT/boot write, reboot or FC access occurred.
+
+Evidence: ignored `artifacts/rk1-imu-inventory/summary.json`, the original
+421,491-byte inventory JSON (SHA256
+`e2d801f8b8966743283a36bd7b69919afa15b94ac323e7683a7183eeda9fec8e`),
+its live DTB and `pin-owners-followup.json`; hashes are listed in the summary.
+The live FDT includes bootloader fixups and has a different hash from the
+on-disk DTB; the three relevant SPI3/UART3/CAN1 nodes match the saved baseline.
+Camera work is paused. This new boot has no temporary camera PM fix module;
+the preceding boot's successful PM tests remain historical evidence.
+
+### rk1 actual ICM-45686 identity and raw diagnostic — 2026-12-03 Asia/Shanghai
+
+On V0 boot `83fae532-a45c-4edf-9e00-e482d3ca0c65`, the unchanged full boot hash
+was `339a22734f044370d3ca948dbc8991135a83cbd0e81641dae51b3ccde47ccadd`.
+Three GPIO-CDEV WHO_AM_I reads and three temporary kernel GPIO-SPI reads
+returned **0xE9**, identifying the fitted ICM-45686 on the schematic CS0 wiring.
+UART3 had no consumer/getty and CAN1 was DOWN; only their drivers were
+unbound temporarily, then rebound. INT1 GPIO2_D7/CS1 and FC UART6 were untouched.
+
+A pinned official TDK driver with a real Linux spidev HAL acquired **989 FIFO
+packets / 15,824 bytes in a bounded 5-second window** at requested 200Hz,
+±4g / ±2000deg/s, low-noise mode, ODR/4 filtering, normal 16-byte packets.
+Register readback and SPI→FIFO→CSV consistency passed. The 15 startup packets
+were preserved and excluded from the 974 valid SI exports. There were no
+post-startup invalid values, anomalous tick intervals or observed FIFO-full
+status events. All packet headers were 0x68; tick increments 312/313 and four
+counter decreases were consistent with wrapping. Sensor shutdown, temporary
+controller removal and exact pinmux restoration passed.
+
+The **host delivery rate was 197.9215538Hz**, despite nominal device tick cadence
+of 200Hz. A receipt fit gave 1.010567 host seconds per nominal device second;
+this is not a qualified oscillator drift or sample→host mapping. The nominal
+16µs tick conversion retains CODE_SUPPORTED evidence and the existing VIO
+validator reports clock_qualified=false. Hardware sample loss/clipping remain
+unknown without appropriate counters/flags. Mean specific-force magnitude was
+9.78802995m/s²; no operator-confirmed stationarity, bias/noise calibration,
+physical axis test, body transform or Camera–IMU timing is established.
+
+Evidence: `artifacts/rk1-noncamera/{imu-id-83fae532,kernel-spi-id-83fae532,fifo-smoke-83fae532}.json`,
+raw `fifo-smoke-83fae532/`, and `fifo-smoke-audit/{summary,vio-contract-audit}.json`.
+Sources/build/reproduction and limitations are in the
+[carrier README](../deploy/rk3576/carrier_v0/README.md#icm-45686-有界診斷).
+Native SPI3 remains disabled; this is a reversible debug adapter, not persistent
+BSP integration. The prototype wrapper's unused requested_half_period_us=10
+field is inherited metadata; kernel SPI requested 1MHz, actual SCK was not measured.
+A bounded 30-second/400Hz follow-up and the new provenance-aware wrapper are
+prepared but NOT_RUN on hardware: subsequent SSH attempts timed out before login.
+Camera work is paused by the user; no camera/boot/DT/FC change or reboot occurred.
 
 ### Power review notes and disposition
 

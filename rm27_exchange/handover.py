@@ -21,6 +21,9 @@ from .validation import loads_json, require_json_value, validate_record as _sche
 FORMAT = 'rm27.handover/1'
 LIVE_SIM_EXTENSION = 'rm27.n1.live_simulation'
 LIVE_SIM_SCOPE = 'NONCONTACT_DEVELOPMENT_ONLY'
+CONTACT_SIM_EXTENSION = 'rm27.n1.contact_simulation'
+CONTACT_SIM_SCOPE = 'CONTACT_RECOVERY_SIMULATION_ONLY'
+CONTACT_SIM_MODE = 'CONTACT_SIM_ESTIMATED'
 STATE_REFS = {f'state.schema.json#/$defs/{name}'
               for name in ('GroundTruthState', 'EstimatedState')}
 CONTROL_REFS = {f'control.schema.json#/$defs/{name}' for name in (
@@ -184,6 +187,7 @@ class HandoverRegistry:
     targets: dict = field(default_factory=dict)
     recorded_simulation: dict | None = None
     live_simulation: dict | None = None
+    contact_simulation: dict | None = None
 
     @classmethod
     def from_dict(cls, value):
@@ -192,7 +196,29 @@ class HandoverRegistry:
                    max_age_s=value['max_age_s'], mode=value.get('mode', 'RUNTIME_ESTIMATED'),
                    targets=deepcopy(value.get('targets', {})),
                    recorded_simulation=deepcopy(value.get('recorded_simulation')),
-                   live_simulation=deepcopy(value.get('live_simulation')))
+                   live_simulation=deepcopy(value.get('live_simulation')),
+                   contact_simulation=deepcopy(value.get('contact_simulation')))
+
+
+def _receiver_phase(registry):
+    """Return the receiver-owned lease phase for an admitted profile.
+
+    Existing non-contact profiles retain their historical phase semantics.  A
+    contact profile is a separate admission mode and cannot reuse a
+    NONCONTACT_DEVELOPMENT_ONLY lease by accident.
+    """
+    if registry.mode == 'LIVE_SIM_ESTIMATED':
+        return LIVE_SIM_SCOPE
+    if registry.mode == CONTACT_SIM_MODE:
+        return CONTACT_SIM_SCOPE
+    return None
+
+
+def _require_lease_phase(lease, registry, label='lease'):
+    phase = _receiver_phase(registry)
+    if phase is not None:
+        _require(isinstance(lease, dict) and lease.get('phase') == phase,
+                 f'{label} phase does not match receiver-owned scope')
 
 
 def _fresh(time, now, registry):
@@ -382,6 +408,105 @@ def _admit_live_simulation(snapshot, registry):
              'live simulation must preserve explicit untrusted development scope')
 
 
+def _contact_profile(registry):
+    """Receiver registration for an explicitly bounded contact simulation.
+
+    This profile intentionally mirrors the sensor-only lineage checks of the
+    non-contact simulation profile, but has a different scope and registry
+    owner.  It does not grant hardware trust or convert truth into runtime
+    estimation; it only admits a lease-recorded synthetic contact experiment.
+    """
+    profile = registry.contact_simulation
+    _keys(profile, ('registration', 'source_run_id', 'trajectory_family_id',
+                    'source_artifact', 'roles', 'runtime_inputs', 'scope', 'trusted',
+                    'evaluation_profile'))
+    _require(profile['scope'] == CONTACT_SIM_SCOPE and profile['trusted'] is False,
+             'contact simulation is untrusted simulation-only evidence')
+    _require(profile['evaluation_profile'] == 'rm27.contact_outcome.v1',
+             'contact simulation requires the named contact outcome profile')
+    for key in ('registration', 'source_artifact'):
+        validate_record('common.schema.json#/$defs/Identity', profile[key])
+    for key in ('source_run_id', 'trajectory_family_id'):
+        _id(profile[key])
+    roles = profile['roles']
+    _keys(roles, ('estimator', 'sensor_generation', 'truth'))
+    for role in roles.values():
+        _keys(role, ('source', 'identity'))
+        _id(role['source'])
+        validate_record('common.schema.json#/$defs/Identity', role['identity'])
+    _require(len({role['source'] for role in roles.values()}) == len(roles),
+             'contact simulation source roles must be distinct')
+    _require(len({role['identity']['sha256'] for role in roles.values()}) == len(roles),
+             'contact simulation implementation roles must be distinct')
+    inputs = profile['runtime_inputs']
+    _require(isinstance(inputs, list) and bool(inputs), 'missing contact estimator runtime inputs')
+    seen = set()
+    for entry in inputs:
+        _keys(entry, ('role', 'artifact'))
+        _require(entry['role'] == 'sensor_generation',
+                 'truth or unregistered contact estimator runtime input')
+        validate_record('common.schema.json#/$defs/Identity', entry['artifact'])
+        _require(entry['artifact']['sha256'] != roles['truth']['identity']['sha256'],
+                 'truth artifact cannot be a contact runtime sensor input')
+        key = digest(entry['artifact'])
+        _require(key not in seen, 'duplicate contact simulation estimator input')
+        seen.add(key)
+    return profile
+
+
+def _contact_lineage(metadata, registry):
+    profile = _contact_profile(registry)
+    roles = profile['roles']
+    # Control/reference records can carry the historical synthetic provenance
+    # of the handover fixture.  Their lease and scope are checked separately;
+    # only state records need the estimator/sensor ancestry mapping below.
+    if metadata.get('contract_id') == 'rm27.control':
+        _require(all(link['input_kind'] != 'GROUND_TRUTH'
+                     for link in metadata.get('lineage', ())),
+                 'contact control record cannot carry ground truth lineage')
+        return profile
+    permitted = {
+        'ESTIMATED': roles['estimator']['source'],
+        'PREDICTED': roles['estimator']['source'],
+        'SYNTHETIC': roles['sensor_generation']['source'],
+        'GROUND_TRUTH': roles['truth']['source'],
+    }
+    _require(metadata['input_kind'] != 'GROUND_TRUTH',
+             'direct ground truth is not a contact estimated runtime record')
+    for link in metadata['lineage']:
+        _require(link['input_kind'] in permitted
+                 and link['source'] == permitted[link['input_kind']],
+                 'unregistered contact simulation lineage source')
+        if link['input_kind'] == 'GROUND_TRUTH':
+            _require(link.get('transform') == roles['sensor_generation']['identity']['id'],
+                     'contact ground truth ancestry must be sensor-generation-only')
+    _require({'ESTIMATED', 'SYNTHETIC'} <= _lineage_kinds(metadata),
+             'contact simulation requires estimator and sensor ancestry')
+    return profile
+
+
+def _admit_contact_simulation(snapshot, registry):
+    metadata = snapshot['state']['record']['metadata']
+    profile = _contact_lineage(metadata, registry)
+    source = snapshot['source']
+    _require(source['input_kind'] == 'SYNTHETIC',
+             'contact simulation requires explicit synthetic acquisition')
+    _require(source['run_id'] == profile['source_run_id']
+             and source['trajectory_family_id'] == profile['trajectory_family_id'],
+             'unregistered contact simulation run/family')
+    require_same_identity(profile['source_artifact'], source['artifact'])
+    _require(metadata['source'] == profile['roles']['estimator']['source'],
+             'contact state must come from the registered estimator')
+    extension = metadata.get('extensions', {}).get(CONTACT_SIM_EXTENSION)
+    _keys(extension, ('version', 'data'))
+    data = extension['data']
+    _require(extension['version'] == '1' and isinstance(data, dict)
+             and data.get('scope') == CONTACT_SIM_SCOPE
+             and data.get('trusted') is False
+             and data.get('evaluation_profile') == profile['evaluation_profile'],
+             'contact simulation must preserve explicit scope and outcome profile')
+
+
 def _consumer_lineage(metadata, registry):
     _require(bool(metadata['lineage']), 'missing source lineage')
     if registry.mode == 'RUNTIME_ESTIMATED':
@@ -391,13 +516,16 @@ def _consumer_lineage(metadata, registry):
         _recorded_lineage(metadata, registry)
     elif registry.mode == 'LIVE_SIM_ESTIMATED':
         _live_lineage(metadata, registry)
+    elif registry.mode == CONTACT_SIM_MODE:
+        _contact_lineage(metadata, registry)
 
 
 def admit_snapshot(snapshot, registry, *, now_s):
     """Admit only fully qualified interface channels under a registered profile."""
     validate_snapshot(snapshot)
     _require(registry.mode in {'RUNTIME_ESTIMATED', 'SYNTHETIC_TEST',
-                               'RECORDED_SIM_ESTIMATED', 'LIVE_SIM_ESTIMATED'},
+                               'RECORDED_SIM_ESTIMATED', 'LIVE_SIM_ESTIMATED',
+                               CONTACT_SIM_MODE},
              'unknown admission mode')
     _require(type(registry.epoch) is int and registry.epoch >= 0, 'unknown receiver epoch')
     _require(registry.max_age_s > 0, 'invalid freshness policy')
@@ -409,7 +537,7 @@ def admit_snapshot(snapshot, registry, *, now_s):
     _require(snapshot['state']['schema'].endswith('/EstimatedState')
              and metadata['input_kind'] in {'ESTIMATED', 'PREDICTED'},
              'ground truth is isolated from runtime handover')
-    if registry.mode not in {'RECORDED_SIM_ESTIMATED', 'LIVE_SIM_ESTIMATED'}:
+    if registry.mode not in {'RECORDED_SIM_ESTIMATED', 'LIVE_SIM_ESTIMATED', CONTACT_SIM_MODE}:
         _require('GROUND_TRUTH' not in kinds, 'ground truth is isolated from runtime handover')
     _require(bool(metadata['lineage']), 'missing source lineage')
     acquisition = snapshot['source']['input_kind']
@@ -417,6 +545,8 @@ def admit_snapshot(snapshot, registry, *, now_s):
         _admit_recorded_simulation(snapshot, registry)
     elif registry.mode == 'LIVE_SIM_ESTIMATED':
         _admit_live_simulation(snapshot, registry)
+    elif registry.mode == CONTACT_SIM_MODE:
+        _admit_contact_simulation(snapshot, registry)
     elif registry.mode == 'RUNTIME_ESTIMATED':
         _require('SYNTHETIC' not in kinds and acquisition != 'SYNTHETIC',
                  'synthetic fixture is not runtime estimated evidence')
@@ -537,6 +667,7 @@ class HandoverProtocol:
     def __init__(self, registry, authority, *, parent_reference_id=None):
         validate_record('control.schema.json#/$defs/AuthorityLease', authority)
         _require(authority['handoff_state'] == 'ACTIVE', 'initial authority not active')
+        _require_lease_phase(authority, registry, 'initial authority')
         self.registry = deepcopy(registry)
         self.active = deepcopy(authority)
         self.parent_reference_id = parent_reference_id
@@ -586,6 +717,7 @@ class HandoverProtocol:
         state = snapshot['state']['record']
         _scope(record, state, self.registry.identity)
         _consumer_lineage(record['metadata'], self.registry)
+        _require_lease_phase(record['authority'], self.registry, 'reference authority')
         _require(record['frames'] == state['frames'], 'reference convention mismatch')
         _require(record['authority'] == successor and record['metadata']['source'] == successor['owner_id'],
                  'reference authority mismatch')
@@ -631,12 +763,14 @@ class HandoverProtocol:
         auth = _record(request['authority'], {'control.schema.json#/$defs/ControlAuthority'})
         _scope(auth, state, self.registry.identity)
         _consumer_lineage(auth['metadata'], self.registry)
+        _require_lease_phase(auth['authority'], self.registry, 'request authority')
         _require(auth['authority'] == self.active and auth['metadata']['source'] == self.active['owner_id'],
                  'invalid request authority')
         handoff = auth.get('handoff', {})
         _require(handoff.get('predecessor') == self.active
                  and handoff.get('acknowledged_successor') is False, 'invalid handoff predecessor/ack')
         successor = handoff['successor']
+        _require_lease_phase(successor, self.registry, 'successor authority')
         effective = handoff['effective_apply_time_s']
         _require(successor['vehicle_id'] == self.active['vehicle_id']
                  and successor['lease_id'] != self.active['lease_id']
@@ -681,6 +815,7 @@ class HandoverProtocol:
         p = self.pending
         _require(p is not None and p['request']['request_id'] == request_id
                  and p['decision'] in {'ACCEPT', 'ADJUST'} and not p['acked'], 'no accepted pending request')
+        _require_lease_phase(successor, self.registry, 'successor authority')
         _require(successor == p['successor'] and reference_id == p['reference']['record']['reference_id'],
                  'ACK authority/reference mismatch')
         admit_snapshot(snapshot, self.registry, now_s=now_s)
@@ -714,6 +849,7 @@ class HandoverProtocol:
         record = _record(wrapper, {'control.schema.json#/$defs/ReferenceTrajectory'})
         state = admit_snapshot(self.boundary, self.registry, now_s=now_s)
         _scope(record, state, self.registry.identity)
+        _require_lease_phase(record['authority'], self.registry, 'command authority')
         _require(record['authority'] == self.active and record['metadata']['source'] == self.active['owner_id'],
                  'command authority conflict')
         _require(record['reference_id'] == self.parent_reference_id

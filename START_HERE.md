@@ -6,6 +6,11 @@
 
 # RM27 快速啟動
 
+[任務設計、指令、即時狀態與資料位置](onboard/MISSIONS.md)
+
+
+RK3576 真機懸停、直線前進與光流觀測的程式、設定和測試入口見[光流任務索引](onboard/onboard_control.md#光流任務索引)。
+
 機載平台已統一為 RK3576（2026-11-11）；M3C、MaixCAM2／MaixCDK、AXMODEL
 內容均為[歷史資料](docs/LEGACY_COMPONENTS.md)（2026-11-23 明確分類），原路徑保留供查證。
 機載入口見 [Onboard](onboard/README.md)，平台決定見 [整合契約](docs/INTEGRATION.md#platform-decision--2026-11-11)。
@@ -25,7 +30,7 @@ Sim 的獨立安裝 profile 列 MuJoCo 3.17.0；下列本機既有
 詳細安裝／入口見 [共用模擬器 README](components/rm27_sim/README.md)；
 自主接管研究見 [RM27 Non-RL README](components/rm27_non_rl/README.md)。
 
-目前主線是單架無人機透過視覺辨識定位目標裝甲板，以指定姿態用機腹接觸片受控接觸，接觸後分離並恢復穩定飛行與狀態估測。完整視覺閉環仍待驗證。
+目前主線是單架無人機透過視覺辨識定位目標接觸板（接觸面），以指定姿態用機腹接觸片受控接觸，接觸後分離並恢復穩定飛行與狀態估測。完整視覺閉環仍待驗證。
 
 ## 先看這裡
 
@@ -118,26 +123,6 @@ python -m rm27 view artifacts/isolated-dock-base-20260916-v6/scene.xml
 
 重建：`python -m rm27 build-isolated --output artifacts/isolated-new`
 此場景沒有飛機；基地塔身仍是視覺模型，碰撞範圍見 [獨立場景說明](docs/ISOLATED_SCENE.md)。
-
-新增場地：沿用上面的 v6，只移除紅方 H 機庫支柱、頂板及柱腳，加入紅方飛鏢發射區；獨立停機庫與藍方基地保留原位。
-
-```bash
-/home/shiuhou/venvs/mujoco/bin/python -m rm27 view artifacts/isolated-blue-base-red-dart-20260927-v1/scene.xml
-```
-
-重建：`python -m rm27 build-isolated-dart --output artifacts/isolated-red-dart-new`
-停機庫仍固定在原高度；此場景沒有飛機或飛鏢發射動畫。來源、碰撞範圍與驗證見 [獨立飛鏢場景](docs/ISOLATED_RED_DART.md)。
-
-無人機先短距離起飛、飛鏢發射後主動攔截的獨立 MuJoCo 仿真。在專案根目錄執行互動回放：
-
-```bash
-cd /home/shiuhou/Projects/rm27_drones
-/home/shiuhou/venvs/mujoco/bin/python -m rm27.experiments.dart_interception view artifacts/dart-interception-aligned-20261009-v1 --speed 0.5 --camera free
-```
-
-預設自由視角，可用滑鼠旋轉、平移與縮放。按 `1` 看全場，`2` 跟隨無人機，`3` 跟隨飛鏢，`4` 自動切換，`5` 回到自由視角。飛機從機庫 `slot_1` 垂直起飛並等待發射；飛鏢碰撞前的位置與姿態沿用 `flight-04-apex-5m`，首次碰撞後切換為動態剛體。撞前朝向屬於指定規則，非空氣動力模型。此回放的通過條件包含攔截結果，未包含撞後穩定恢復。
-
-SSH 無桌面時，請在有桌面的機器用影片播放器開啟 `artifacts/dart-interception-aligned-render-20261009-v1/flight.mp4`。重跑、無攔截對照與限制見 [飛鏢攔截實驗](docs/DART_INTERCEPTION.md)。
 
 完整場地、機庫與四架靜態飛機：
 

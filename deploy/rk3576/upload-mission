@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+  echo "usage: upload-mission BUNDLE [linaro@IP]" >&2
+  exit 2
+fi
+bundle=$(realpath "$1")
+remote=${2:-linaro@10.4.137.199}
+options=(-o BatchMode=yes -o ConnectTimeout=5 -o HostKeyAlias=10.4.132.191 -o StrictHostKeyChecking=yes)
+(cd "$bundle" && sha256sum --quiet -c SHA256SUMS)
+destination=$(ssh "${options[@]}" "$remote" 'mktemp -d /var/tmp/rk1-missions.XXXXXXXX')
+[[ $destination =~ ^/var/tmp/rk1-missions\.[a-zA-Z0-9]+$ ]]
+tar -C "$bundle" -cf - . | ssh "${options[@]}" "$remote" "tar -xf - -C '$destination'"
+ssh "${options[@]}" "$remote" "cd '$destination' && ./mission hover verify && ./mission forward verify"
+printf '部署完成 %s\n' "$destination"
+printf '監看：ssh -o HostKeyAlias=10.4.132.191 -o StrictHostKeyChecking=yes %q %q forward status\n' "$remote" "$destination/mission"
+printf '原地：ssh -o HostKeyAlias=10.4.132.191 -o StrictHostKeyChecking=yes %q %q hover run --execute\n' "$remote" "$destination/mission"
+printf '前進：ssh -o HostKeyAlias=10.4.132.191 -o StrictHostKeyChecking=yes %q %q forward run --execute\n' "$remote" "$destination/mission"
+
+if [[ -f "$bundle/roundtrip.json" ]]; then
+  ssh "${options[@]}" "$remote" "cd '$destination' && ./mission roundtrip verify"
+  printf '往返：ssh -o HostKeyAlias=10.4.132.191 -o StrictHostKeyChecking=yes %q %q roundtrip run --execute\n' "$remote" "$destination/mission"
+fi

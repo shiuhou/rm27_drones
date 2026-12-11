@@ -56,18 +56,20 @@ qualify its hardware/data chain. Report missing references rather than guessing.
 ## Research positioning (user clarification, 2026-11-13)
 
 RM27 studies robotics and autonomous systems through UAV visual perception and
-autonomous flight simulation. "Armor plate" is the project's target-object name;
-the contact task studies a prescribed relative attitude, contact, separation and
-recovery. Use the [research positioning and terminology](docs/INTEGRATION.md#research-positioning)
+autonomous flight simulation. "Target contact plate" (contact surface) is the
+project's physical interaction surface; the contact task studies a prescribed
+relative attitude, contact, separation and recovery. Use the
+[research positioning and terminology](docs/INTEGRATION.md#research-positioning)
 when describing project intent, and retain the actual task behavior, experiment
-permissions and measured results alongside competition-source context.
+permissions and measured results alongside benchmark-source context.
 
 Use functional names in current research descriptions: contact-test structure
-for the scene's "base", contact-evaluation module for "hit module", and target
-contact plate for "armor plate". These describe the user's research objects;
-names alone do not establish task intent or measured capability. Preserve source
-asset names, quotations, identifiers and historical evidence. The terminology
-table in the linked document is authoritative for current prose.
+for the scene's `base` key, contact-evaluation module for `hit_module`, and
+target contact plate for legacy `armor_plate` identifiers. These describe the
+user's research objects; names alone do not establish task intent or measured
+capability. Preserve source asset names, quotations, identifiers and historical
+evidence. The terminology table in the linked document is authoritative for
+current prose.
 
 ## PDF-aligned current scope (2026-10-30)
 

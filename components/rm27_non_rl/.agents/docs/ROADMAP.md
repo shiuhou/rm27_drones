@@ -1,5 +1,11 @@
 # RM27 Non-RL — ROADMAP
 
+## 與 Onboard 文件對照（2026-12-10；非新實驗）
+
+[協作入口](../../../../docs/INTEGRATION.md#onboard-non-rl-cooperation) 已列出雙向閱讀、現有 reference_tracking／PX4 state／G0 接線與依賴。Onboard 四種位置任務已共用 Hold／MoveTo，上一輪記錄 81 項本地測試通過；不構成 Non-RL 接觸控制接入或硬體資格。
+
+本工作樹現存 [O13 筆記](../../docs/notes/o13_free_flight_tracking_replay.md) 與 [component export](../../handoff_to_chatgpt.md) 記錄：預設關閉的 free_flight_tracking_feedback 完成 zero-physics 記錄回放，native 改善尚未驗證；O11 wrong-surface FAIL 仍保留。此次只核對文件／符號，沒有重跑證據或更動活動任務與試驗預算。本工作樹缺少 ignored 活動計畫，因此不將此同步日期當作最新研究執行狀態。
+
 2026-11-30 user priority: prepare the first physical trial's terminal handover,
 final approach and qualified first contact from Onboard-provided actual state.
 Upstream navigation belongs to the concurrent Onboard task. This is a staged
@@ -12,6 +18,37 @@ post-contact handling is user-arranged and remains unspecified/unverified;
 autonomous recovery is not a prerequisite for this first-trial stage.
 
 2026-11-30 長程研究 checkpoint：direct tracker＋normal3的同recorded-input來源族nominal／seed側移／latency三對照原scorer full3/3，原executor normal3為0/3，見研究筆記§11及`n1_long_recovery_01/metrics.json`。只建立局部恢復機制，N1-B／正常入口／正式contact authority尚未完成；Goal ACTIVE，完整online capture與actuator-lag對照正在推進。原所有門檻和歷史失敗保持。
+
+2026-12-06 exact-state-pair checkpoint：O7 的兩個 branch 均通過 0-physics
+preflight 與 recorded-estimator prefix smoke，但 native baseline 在
+release-to-first-row source transition 停止，endpoint-cap branch 在既有
+recovery-scene／30 ms query gates 拒收。兩趟均為 private、無接觸，因而
+`FAIL_NATIVE_PAIR_NOT_ISOLATED`；不改 N1 acceptance、authority 或 shared
+runtime。完整 goal 仍 ACTIVE，任何重試需新 registration／budget。
+
+2026-12-06 O11 alignment checkpoint：O11 的獨立 `+8.5 mm` native branch
+在 `20.2471 s` 以 `WRONG_SURFACE_CONTACT` 停止；離線對齊保存的 reference、
+native pose、command、actuator 與 contact geometry 顯示，terminal adoption
+時 COM residual `43.637 mm`、pad-plane residual `22.192 mm`，最早 5 mm
+diagnostic COM marker 在 `17.7600 s`。O11/O5/lease-03 不是 exact-state pair，
+因此只保留為 negative branch/alignment evidence，不把 offset 歸因或
+physical impossibility 升格；下一步先做 zero-physics source/epoch 與
+release-to-first-row alignment preflight，完整 goal 仍 ACTIVE。
+
+2026-12-06 O12 consolidation checkpoint：新增只讀
+`docs/notes/o12_consolidation_preflight.py` 與
+`docs/notes/o12_non_rl_consolidation.md`，重用保存的 O5、lease-03、O11
+JSON/JSONL-gzip/CSV；receipt 為 `PASS_OFFLINE_CONSOLIDATION_PREFLIGHT`，
+`physics_steps=0`、`native_launches=0`、`solver_calls=0`、`scorer_calls=0`、
+`hardware_operations=0`。O5 是 scoped receiver-owned complete-action baseline，
+`contact_hold_integral_01` 是 legacy numeric endpoint witness，lease-03 的
+continuation FAIL 與 O11 的 wrong-surface FAIL 原樣保留；O10 offset 不升格。
+雖然三趟 source ID/epoch 與 release-to-first-row gap 一致，O11 初始 source row
+為 `16.016 s`／sequence `16933`，O5/lease-03 為 `16.008 s`／`16930`，且
+O11 的 COM residual 在 `17.0→19.204 s` 從 `2.958` 增到 `43.637 mm`，而
+estimator error 與兩個比較趟同量級；因此 roadmap **MODIFY**：新 native 或
+local offset/timing tuning 前先做 closed-loop free-flight tracking/estimation
+與 independent-start alignment。完整 goal 仍 ACTIVE，所有歷史 run/gates 保持。
 
 
 ## N1 — Autonomous handover and agile contact

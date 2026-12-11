@@ -1,0 +1,31 @@
+{
+  "execution_enabled": false,
+  "device": "/dev/ttyS6",
+  "baud": 921600,
+  "system_id": 1,
+  "component_id": 1,
+  "min_battery_voltage_v": 6.6,
+  "max_tilt_deg": 25,
+  "target_height_m": 0.6,
+  "hover_s": 3,
+  "mission_timeout_s": 90,
+  "ground_flow_takeoff": true,
+  "position_takeoff": true,
+  "launch_velocity_feedforward": true,
+  "forward_speed_m_s": 0.4,
+  "recipe": "green_standoff",
+  "target": {
+    "id": "green_1",
+    "position_ned_m": [
+      2.2,
+      0,
+      -0.6
+    ],
+    "front_normal_ned": [
+      -1,
+      0,
+      0
+    ],
+    "stand_off_m": 1.0
+  }
+}

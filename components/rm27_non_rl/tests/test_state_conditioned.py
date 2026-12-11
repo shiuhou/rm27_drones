@@ -383,6 +383,8 @@ def test_local_terminal_rejects_current_application_faults(monkeypatch,fault,exp
     assert returned is parent and phase=='GUIDANCE_MOVING' and not guide.terminal
     assert guide.pending is None and guide.events[-1]['status']=='REJECTED'
     assert guide.events[-1]['reason']==expected
+    assert guide.next_query==pytest.approx(future.vehicle.timestamp+tracker.dt)
+    assert len(calls['search'])==1  # no second budget spent during application
 
 
 def test_local_terminal_whole_query_deadline_includes_bookkeeping(monkeypatch):
@@ -654,6 +656,47 @@ def test_contact_feedback_does_not_ratchet_approach_command_to_measured_speed_ov
     np.testing.assert_array_equal(changed.vehicle.velocity,measured_velocity)
     assert changed.vehicle.source==obs.vehicle.source
     assert updated['desired_not_observed'] and updated['physical_reachability']=='NOT_RUN'
+
+
+def test_explicit_speed_request_changes_proposal_not_observation_and_yields_to_slow():
+    from rm27_non_rl.approach_feedback import requirement
+    from rm27_non_rl.contact_diagnostics import diagnose
+    obs,est,parent,tracker,cfg,geo=_approach_feedback_fixture()
+    cfg['green_guidance'].update(approach_speed_m_s=.55, minimum_moving_speed_m_s=.12,
+        state_conditioned=True)
+    feedback=cfg['green_guidance']['contact_feedback']
+    feedback['moving_splice']='DIRECT_PARENT_C3'
+    before=obs.vehicle.velocity.copy()
+    legacy=requirement(obs,est,parent,geo,cfg,dict(candidates=[]))
+    feedback['forward_speed_request_m_s']=.5
+    requested=requirement(obs,est,parent,geo,cfg,dict(candidates=[]))
+    assert requested['parameters'][0]==pytest.approx(.5)
+    assert requested['baseline_parameters'][0]==pytest.approx(.5)
+    assert requested['duration_seed']==legacy['duration_seed']
+    choices=sc.adjustment_choices(obs,tracker,cfg,parent,requested)
+    assert choices
+    assert all(detail['velocity_m_s'][0]==pytest.approx(.5) for _,_,detail in choices)
+    curve,diag_obs,contact_geo,contact_cfg=_contact_diagnostic_fixture(
+        lateral=.08,forward_speed=.5,height=.042,target=obs.target)
+    diagnostic=diagnose(curve,diag_obs,contact_geo,contact_cfg,dt=.005)
+    corrected=requirement(obs,est,parent,geo,cfg,dict(candidates=[dict(
+        generated=True,contact_diagnostic=diagnostic)]))
+    assert 'SLOW' in corrected['actions']
+    assert corrected['baseline_parameters'][0]==pytest.approx(before[0])
+    choices=sc.adjustment_choices(obs,tracker,cfg,parent,corrected)
+    assert choices
+    assert all(detail['velocity_m_s'][0]<before[0] for _,_,detail in choices)
+    np.testing.assert_array_equal(obs.vehicle.velocity,before)
+
+
+@pytest.mark.parametrize('speed_request',[float('nan'),float('inf'),-.1,.1,.56])
+def test_explicit_speed_request_rejects_invalid_navigation_desires(speed_request):
+    from rm27_non_rl.approach_feedback import requirement
+    obs,est,parent,_,cfg,geo=_approach_feedback_fixture()
+    cfg['green_guidance'].update(approach_speed_m_s=.55,minimum_moving_speed_m_s=.12)
+    cfg['green_guidance']['contact_feedback']['forward_speed_request_m_s']=speed_request
+    with pytest.raises(ValueError,match='INVALID_FORWARD_SPEED_REQUEST'):
+        requirement(obs,est,parent,geo,cfg,dict(candidates=[]))
 
 
 def test_contact_feedback_direct_c3_corrects_parent_without_ratifying_measured_drift():
@@ -1418,3 +1461,52 @@ def test_search_does_not_start_second_dense_stage_that_cannot_fit_observed_query
     assert skipped[0]['status'] == 'NOT_RUN'
     assert 'independent' not in skipped[0]
     assert report['decision'] == 'CONTINUE_GUIDANCE'
+
+
+def test_terminal_rejection_reserves_next_tick_fresh_brake_support():
+    from rm27_non_rl.asm2_contact_control import Reference
+    from rm27_contact_physics.control import Septic
+    obs,est,parent,tracker,cfg,geo = setup()
+    zeros=np.zeros(3)
+    boundary=(np.array([0.,0.,1.]),zeros,zeros,zeros)
+    parent=Reference(Septic(boundary,boundary,2.599513),0.)
+    early=sc.terminal_rejection_support(parent,1.94,cfg,.005,now=1.88)
+    assert early['passed']
+    assert early['next_query_s']==pytest.approx(1.945)
+    assert early['brake_application_s']==pytest.approx(2.005)
+    assert early['required_until_s']==pytest.approx(2.510)
+    late=sc.terminal_rejection_support(parent,2.07,cfg,.005,now=2.01)
+    assert not late['passed']
+    assert late['required_until_s']==pytest.approx(2.640)
+
+
+def test_rejected_terminal_queries_next_tick_with_fresh_observation(monkeypatch):
+    obs,est,parent,tracker,cfg,geo,guide,future,terminal,wall,calls=_local_contact_dispatch_fixture(monkeypatch)
+    sc.update(guide,obs,est,tracker,geo)
+    monkeypatch.setattr(sc,'tracking_margin',lambda *a:dict(passed=False))
+    sc.update(guide,future,_estimate_at(est,1.06),tracker,geo)
+    assert len(calls['search'])==1
+    later=replace(future,vehicle=replace(future.vehicle,timestamp=1.06+tracker.dt))
+    def fresh(observation, estimate, *args, **kwargs):
+        assert observation is later
+        assert all(c['represented_s']==later.vehicle.timestamp for c in estimate['channels'].values())
+        raise RuntimeError('FRESH_NEXT_TICK_QUERY')
+    monkeypatch.setattr(sc,'search',fresh)
+    with pytest.raises(RuntimeError,match='FRESH_NEXT_TICK_QUERY'):
+        sc.update(guide,later,_estimate_at(est,later.vehicle.timestamp),tracker,geo)
+
+
+def test_terminal_without_rejection_time_uses_this_query_checked_brake(monkeypatch):
+    from rm27_non_rl import green_guidance
+    obs,est,parent,tracker,cfg,geo,guide,future,terminal,wall,calls=_local_contact_dispatch_fixture(monkeypatch)
+    brake=replace(parent,start=future.vehicle.timestamp,previous=parent)
+    monkeypatch.setattr(sc,'terminal_rejection_support',lambda *a,**k:dict(passed=False))
+    monkeypatch.setattr(green_guidance,'approach_reference',lambda *a,**k:brake)
+    monkeypatch.setattr(sc,'adjustment_feasible',lambda *a:True)
+    checked=[]
+    guide.strict_clearance=SimpleNamespace(check=lambda ref,*a: (checked.append(ref) or True,None))
+    sc.update(guide,obs,est,tracker,geo)
+    assert checked==[brake]
+    assert guide.pending.kind=='BRAKE' and guide.pending.reference is brake
+    assert any(a.get('reason')=='TERMINAL_REJECTION_BRAKE_SUPPORT'
+               for a in guide.events[-1]['adjustments'])
