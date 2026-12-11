@@ -46,3 +46,5 @@ N1 與 R9 只共用身份、情境及評分語義，不共用 planner／trainer 
 新任務預設 `.agents/plans/PLAN.md`；已有命名計畫續用原路徑，不複製活動進度。
 學習與研發知識沿用 `docs/notes/`，見 [筆記索引](../../docs/notes/README.md)。
 專題契約、歷史證據及各元件 source/test layout 保留原位置。
+
+Onboard 與 Non-RL 的具體雙向入口、已有調用鏈及同步責任見[協作索引](../../docs/INTEGRATION.md#onboard-non-rl-cooperation)；保留原算法／系統／適配／仿真所有權，不新增第二個整合 runtime。

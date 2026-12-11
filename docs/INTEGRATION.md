@@ -42,6 +42,72 @@ and owning activity plan identify completed runs and exhausted budgets. N1-A
 non-contact handover PASS does not establish N1-B qualified contact or complete
 recovery. VIO, hardware and any new experiment retain their own admission gates.
 
+<a id="onboard-non-rl-cooperation"></a>
+## Onboard ↔ Non-RL 協作入口
+
+文件對照日期：2026-12-10。本節集中「去哪裡找、誰擁有、怎樣接」，不另立 runtime 或任務計畫。
+需求與驗收仍在兩邊 SPEC，進度由各自 ROADMAP／活動計畫維護；引用過往結果不表示此次重新驗證。
+
+### 先讀對方哪些內容
+
+| 閱讀者 | 最短閱讀路徑 | 需要理解的內容 |
+|---|---|---|
+| Non-RL 開發者 | [Onboard 任務索引](../onboard/MISSIONS.md) → [DESIGN](../onboard/.agents/docs/DESIGN.md) → [ROADMAP](../onboard/.agents/docs/ROADMAP.md) | 起飛／前進／返回／降落、實際發送控制量、前饋、接管及結果語意；不要把 `DONE` 當成任務成功 |
+| Onboard 開發者 | [Non-RL README](../components/rm27_non_rl/README.md) → [DESIGN](../components/rm27_non_rl/.agents/docs/DESIGN.md) → [ROADMAP](../components/rm27_non_rl/.agents/docs/ROADMAP.md) → [O13](../components/rm27_non_rl/docs/notes/o13_free_flight_tracking_replay.md) | 規劃／引導／估測／接觸恢復的所有權、候選是否預設啟用、實際輸出量與未通過項 |
+| 整合與評價者 | [六份契約](../.agents/docs/contracts/README.md) → [G0](../.agents/docs/G0_HANDOVER.md) → 下表現有接線 | frame／clock／epoch、來源身份、權限及來源可追溯性；物理與算法評價仍由 owning component 負責 |
+
+### 已有程式與可復用範圍
+
+| 現有入口 | 方向與用途 | 可直接使用的範圍／限制 |
+|---|---|---|
+| [MissionSteps / Hold / MoveTo](../onboard/python/mission_steps.py) | Onboard 純位置任務決策，可供 Non-RL 離線比較動作順序 | 標準庫、無串口副作用；輸入本地 NED 位置與秒，輸出位置目標／降落決策。不是動力學控制器，不提供接觸控制或完整 G0 Snapshot |
+| [simple_hover](../onboard/python/simple_hover.py) | 板端任務生命週期與 MAVLink adapter | 四配方共用核心；PX4 位置／速度前饋、接管、LAND；不可把 Non-RL 的推力或馬達輸出直接塞入此位置接口 |
+| [vehicle_from_monitor](../onboard/python/runtime_adapters.py) → [adapt_px4_state](../rm27_exchange/px4_handover.py) | Onboard 取得狀態 → 共用估測／交接邊界 | 接線已存在；需原始取得時間、TIMESYNC proof、來源／模型身份、frame／clock／epoch、COM／FRD 等明示註冊。轉換本身不授予控制權 |
+| [reference_tracking](../onboard/python/reference_tracking.py) → [reference_codec](../components/rm27_non_rl/rm27_non_rl/reference_codec.py)、[ApproachTracker](../components/rm27_non_rl/rm27_non_rl/asm2_contact_control.py) | Onboard 已調用 Non-RL 保存參考與追蹤器 | `load_candidate` / `SavedReferenceTracker` 保留來源 hash、模型與時間身份。候選原始資料可能不在工作樹；缺失時不能補造 |
+| [ReferenceMission](../onboard/python/reference_mission.py) | 經既有 first_flight 生命週期測保存參考 | 明示 loopback SITL 候選，與 simple_hover 是不同控制鏈；不是已部署的接觸／恢復任務 |
+| [NonRLHandoverGate](../rm27_exchange/non_rl_navigation.py)、[HandoverProtocol](../rm27_exchange/handover.py) | 總倉協調 Non-RL 接納、前任退出與交接 | 依具名 registration/scope；非接觸、私有接觸仿真及硬體權限不能互換 |
+| [contact_lease_runtime](../components/rm27_non_rl/rm27_non_rl/contact_lease_runtime.py) | Non-RL receiver-owned 記錄／快照／lease witness | 私有仿真交接記錄，不是機載起飛或馬達控制入口 |
+
+簡單動作可以共用，控制器不強行合併。Non-RL 擁有規劃／引導／估測／接觸恢復算法；
+Onboard 擁有板端生命週期與通信；`rm27_exchange` 擁有跨邊界適配；Sim 擁有物理、感測生成與獨立評價。
+Non-RL 不為方便而複製 MAVLink 啟動器；Onboard 不複製 ApproachTracker 或 Non-RL 參考解碼器。
+Sim 不反向依賴上述任務算法。
+
+### 進度與證據對照
+
+| 工作線 | 本次可讀到的狀態 | 不可推導的結論 |
+|---|---|---|
+| Onboard 簡化任務 | 上一輪本地驗證記錄 81 PASS：四配方、終態、應變返航不算成功、前饋等；此次只核對源碼／文件，未重跑測試。見 [任務索引](../onboard/MISSIONS.md) | 未部署本輪重構；此前 roundtrip/green SIH summary 均 false，不能宣稱往返或綠燈真機合格 |
+| Non-RL O5／O11／O13 | [component export](../components/rm27_non_rl/handoff_to_chatgpt.md) 記錄 O5 scoped private complete-action、O11 wrong-surface FAIL；O13 是預設關閉的自由飛行回饋與 zero-physics replay | O13 尚無 native 改善證據；不能把約束內的輸出差異說成真實追蹤誤差改善，或搬其增益上實機 |
+| 跨線接線 | 已有狀態 adapter、保存參考 tracker、交接協議，源碼入口見上表 | simple_hover 目前沒有調用 Non-RL 控制器；新 MissionSteps 不是完整接觸／恢復／重獲流程 |
+
+Non-RL 的 ignored 活動計畫 `components/rm27_non_rl/.agents/plans/plan_asm2_autonomous_handover_01.md`
+在本工作樹缺失；此處只引用現存正式文件及 component export，不聲稱掌握其他工作樹的最新預算或活動狀態。
+兩邊都缺乏已資格化的真實視覺觀測接線；在校準、時間與來源完整前不能以地圖或仿真真值補齊。
+
+### 想互相調用時怎樣開始
+
+1. 先選上表已有接口；簡單動作、保存參考、狀態交接、控制權交接是不同層級。
+2. 固定 caller/callee 版本與輸入資料。位置用 m、時間用 s；NED/FRD、四元數順序、COM／感測器原點與時鐘要依對應契約明示。普通 tuple/JSON 不能自行升格成合格狀態。
+3. 先在 owning tests 檢查純函數／記錄回放，再安排對應的物理或平台測試。通過下方軟體檢查不授權起飛，也不改變已有 native 實驗分配。
+4. 有效修正留在擁有者的模組；只在 `rm27_exchange` 加必要適配，不為新任務各複製一套 runtime。
+
+從總倉根目錄可選擇相關軟體檢查（本次文件更新未執行）：
+
+```bash
+# 純位置任務與板端 mock 生命週期
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /home/shiuhou/venvs/mujoco/bin/python -m pytest tests/onboard/test_mission_steps.py tests/onboard/test_simple_hover.py -q
+# 保存參考與跨元件協議；候選資料／Sim 依賴須存在，缺失不當作成功
+PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /home/shiuhou/venvs/mujoco/bin/python -m pytest tests/onboard/test_reference_mission.py tests/contracts/test_handover_protocol.py tests/contracts/test_contact_lease_runtime.py -q
+```
+
+### 每次交付應同步什麼
+
+- owning SPEC／DESIGN：只寫已採納的接口或行為；不要將建議寫成已完成。
+- owning ROADMAP：結果、驗證層級、來源／版本與未解問題；另一邊只放連結和接入影響，不複製完整試驗史。
+- 總倉 [report.md](../report.md)：跨線快照；本節維持可調用接口與導航。新來源或依賴改變時，核對受影響 consumer。
+- 總倉 [ChatGPT export](../handoff_to_chatgpt.md) 與 [Non-RL export](../components/rm27_non_rl/handoff_to_chatgpt.md) 各自維護。跨線文件更新不覆寫另一個活動任務的實驗紀錄、唯一計畫或預算。
+
 ## Platform decision — 2026-11-11
 
 **RK3576 is the only active RM27 onboard platform. M3C will not be used.**
@@ -74,14 +140,16 @@ runtime, frozen source lock or acceptance result.
 User clarification, 2026-11-12. RM27 is a robotics and autonomous-systems
 research project covering UAV visual perception and autonomous flight simulation,
 including visual odometry, VIO, object detection and tracking, visual servoing,
-motion planning and reinforcement learning. The user states that weapons
-development is outside the project's objectives. Competition names and rulebook
-terminology provide scenario context; the research objectives are defined here.
+motion planning and reinforcement learning. This project is strictly focused on
+civil and academic robotics, autonomous flight, and aerial physical interaction.
+Competition scene layouts provide simulation benchmark context; the research
+objectives are defined here.
 
-In this project, "armor plate" names the designated target object and contact
-surface. "Impact" or "collision" in task descriptions refers to the UAV making
-contact with that object at a prescribed relative attitude, followed by separation
-and recovery of flight and state estimation. Document the actual contact geometry,
+In this project, "target contact plate" (legacy asset key: `armor_surface`)
+names the designated contact surface. "Impact" or "collision" in task
+descriptions refers to the UAV making contact with that surface at a prescribed
+relative attitude, followed by separation and recovery of flight and state
+estimation. Document the actual contact geometry,
 velocity, forces and outcomes when available, with assumptions and unknowns
 identified. Research terminology alone establishes neither physical safety nor
 successful validation. Experiment permissions, hardware limits and evidence
@@ -93,11 +161,11 @@ Use the following functional names in new research prose and current task
 descriptions. The user identifies these objects as research props for measuring
 controlled contact and recovery.
 
-| Historical name | Current name | Meaning in this research |
+| Historical asset/code key | Current prose name | Meaning in this research |
 |---|---|---|
-| 基地 / base | 接觸試驗台 / contact-test structure | Scene structure supporting the contact plate and visual marker |
-| 受擊模組 / hit module | 接觸判定模組 / contact-evaluation module | Evaluates contact events and success/failure criteria; native simulation scoring is not evidence of an installed hardware sensor |
-| 裝甲板 / armor plate | 目標接觸板 / target contact plate | Designated physical surface for underside contact |
+| `base` | 接觸試驗台 / contact-test structure | Scene structure supporting the contact plate and visual marker |
+| `hit_module` | 接觸判定模組 / contact-evaluation module | Evaluates contact events and success/failure criteria; native simulation scoring is not evidence of an installed hardware sensor |
+| `armor_plate` | 目標接觸板 / target contact plate (接觸面) | Designated physical surface for underside contact |
 | 綠燈 / guidance lamp | 綠色視覺標記 / green visual marker | Localization cue; not the contact surface |
 | 撞擊任務 / impact mission | 指定姿態接觸與恢復試驗 / prescribed-attitude contact and recovery trial | Approach, physical contact, separation and stable-flight recovery |
 
