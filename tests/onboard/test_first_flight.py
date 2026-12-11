@@ -12,7 +12,9 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "onboard/python"))
 
-from first_flight import FlightState, Mission, Settings, demo, health_errors, load_config
+from first_flight import (ESTIMATOR_CONST_POS_MODE, ESTIMATOR_POS_HORIZ_REL,
+                          FlightState, Mission, Settings,
+                          demo, health_errors, load_config)
 from first_flight_mavlink import FlightLink, NAVIGATION_FLAGS, POSITION_MASK, operate
 from telemetry import Telemetry, mav
 
@@ -59,6 +61,61 @@ def test_default_draft_has_no_endpoint_or_execution_and_does_not_invent_installa
     assert values.initial_reference_height_m is None and values.min_battery_voltage_v is None
     errors = health_errors(state_at(0.), 0., values, preflight=True)
     assert {"ground_reference_not_configured", "battery_limit_not_configured"} <= set(errors)
+
+
+def test_near_ground_gate_requires_estimator_rest_relative_position_and_fresh_valid_touchdown_range():
+    config = settings(near_ground_gate_enabled=True)
+    state = state_at(1., navigation_valid=False, at_rest=True,
+                     estimator_flags=ESTIMATOR_CONST_POS_MODE | ESTIMATOR_POS_HORIZ_REL,
+                     distance_m=.02, distance_valid=True)
+    state.receipts["distance"] = 1.
+    assert health_errors(state, 1., config) == []
+
+    assert health_errors(replace(state, at_rest=False), 1., config) == []
+    rising = replace(state, at_rest=False, landed=False)
+    assert health_errors(rising, 1., config, before_takeoff=False) == []
+    assert "near_ground_distance_invalid" in health_errors(
+        replace(rising, distance_valid=False), 1., config, before_takeoff=False)
+
+    for changes, reason in ((dict(landed=False), "near_ground_landed_required"),
+                            (dict(velocity=(0., .3, 0.)), "vehicle_not_stationary"),
+                            (dict(estimator_flags=ESTIMATOR_CONST_POS_MODE),
+                             "near_ground_pos_horiz_rel_required"),
+                            (dict(distance_valid=False), "near_ground_distance_invalid"),
+                            (dict(distance_m=0.), "near_ground_distance_invalid"),
+                            (dict(receipts={name: 1. for name in CHANNELS}),
+                             "near_ground_distance_invalid")):
+        candidate = replace(state, **changes)
+        assert reason in health_errors(candidate, 1., config)
+
+
+def test_transition_height_is_fail_closed_to_predicted_horizontal_aiding():
+    config = settings(near_ground_gate_enabled=True)
+    state = state_at(1., position=(10., -2., -.19), at_rest=False,
+                     estimator_flags=ESTIMATOR_POS_HORIZ_REL,
+                     navigation_valid=False, pred_pos_horiz_rel=False)
+    state.receipts["distance"] = 1.
+    assert "navigation_invalid" in health_errors(state, 1., config, ground_z=0.)
+    state.pred_pos_horiz_rel = True
+    state.navigation_valid = True
+    assert "navigation_invalid" not in health_errors(state, 1., config, ground_z=0.)
+
+
+def test_near_ground_failure_requests_immediate_land_after_control_is_owned():
+    config = settings(near_ground_gate_enabled=True)
+    mission = Mission(config)
+    mission.started = mission.entered = mission.last_tick = 1.
+    mission.phase = "TAKEOFF"
+    mission.control_requested = mission.arm_requested = True
+    mission.epoch = 0
+    mission.origin = mission.reference = (10., -2., -.04)
+    mission.ground_z = 0.
+    state = state_at(1.05, position=(10., -2., -.10), mode="OFFBOARD", armed=True,
+                     at_rest=False, estimator_flags=ESTIMATOR_POS_HORIZ_REL,
+                     navigation_valid=False, distance_m=.02, distance_valid=False)
+    state.receipts["distance"] = 1.05
+    assert [action["kind"] for action in mission.step(state, 1.05)] == ["land"]
+    assert mission.phase == "ABORT_LAND"
 
 
 def test_synthetic_demo_completes_but_is_not_flight_evidence():
@@ -140,6 +197,13 @@ def test_airborne_fault_requests_land_once_without_forced_disarm_or_stale_positi
     assert mission.step(state_at(now + .05, mode="LAND", armed=True, landed=False), now + .05) == []
     mission.step(state_at(now + .1, mode="LAND", armed=False, landed=True), now + .1)
     assert mission.phase == "FAILED" and mission.reason
+
+
+def test_missing_heartbeat_after_reset_is_not_pilot_takeover():
+    mission, _ = flying()
+    assert mission.step(FlightState(epoch=1), 1.65) == []
+    assert mission.phase == "FAILED"
+    assert mission.reason == "stale_heartbeat"
 
 
 def test_pilot_takeover_is_terminal_and_does_not_command_land_or_reenter():
@@ -389,6 +453,30 @@ def test_px4_117_resting_estimator_requires_active_aiding_and_no_faults(link_fac
         assert link.state().navigation_valid is valid
 
 
+def test_distance_sensor_and_estimator_rest_flags_are_preserved_for_near_ground_gate(link_factory):
+    link, peer = link_factory()
+    encoder = mav.MAVLink(None, srcSystem=1, srcComponent=1)
+    flags = mav.ESTIMATOR_CONST_POS_MODE | mav.ESTIMATOR_POS_HORIZ_REL
+    messages = [
+        heartbeat(),
+        mav.MAVLink_local_position_ned_message(1000, 0., 0., -.04, 0., 0., 0.),
+        mav.MAVLink_estimator_status_message(1000000, flags, 0., 0., 0., 0., 0., 0., .1, .1),
+        mav.MAVLink_distance_sensor_message(1000, 2, 600, 8, mav.MAV_DISTANCE_SENSOR_LASER,
+                                            0, mav.MAV_SENSOR_ROTATION_PITCH_270, 0),
+    ]
+    with link:
+        for message in messages:
+            peer.sendto(message.pack(encoder), link.sock.getsockname())
+            link.poll()
+        state = link.state()
+        assert not state.at_rest
+        assert state.estimator_flags == flags
+        assert "near_ground_landed_required" in health_errors(
+            state, time.monotonic(), settings(near_ground_gate_enabled=True), ground_z=0.)
+        assert state.distance_valid and state.distance_m == pytest.approx(.08)
+        assert "distance" in state.receipts
+
+
 @pytest.mark.parametrize("healthy", [True, False])
 def test_px4_117_prearm_is_health_bit_without_present_or_enabled(link_factory, healthy):
     link, peer = link_factory()
@@ -508,3 +596,42 @@ def test_duplicate_config_keys_and_existing_evidence_are_rejected(tmp_path):
     with pytest.raises(FileExistsError):
         operate(dict(execution_enabled=True, link=None), settings(), execute=True, output=output)
     assert marker.read_text() == "keep"
+
+
+def test_shell_rest_report_uses_fc_sample_age_and_explicit_boolean():
+    from first_flight_mavlink import rest_observation
+
+    report = (b"TOPIC: estimator_status_flags\n"
+              b"    timestamp: 2000000 (0.200000 seconds ago)\n"
+              b"    timestamp_sample: 1800000 (200000 us before timestamp)\n"
+              b"    cs_vehicle_at_rest: True\n")
+    assert rest_observation(report, 12.2, 12.3, 1.5, 10.) == pytest.approx(13.3)
+    assert rest_observation(report, 12.2, 13.31, 1.5, 10.) is None
+    assert rest_observation(report, 18., 18.01, 1.5, 10.) is None
+    assert rest_observation(report.replace(b"True", b"False"), 12.2, 12.3, 1.5, 10.) is None
+    assert rest_observation(report + report, 12.2, 12.3, 1.5, 10.) is None
+
+
+def test_flow_transition_caps_target_until_fresh_range_and_both_flags():
+    cfg = settings(flow_transition_enabled=True, height_m=.5, distance_m=0.)
+    mission = Mission(cfg)
+    mission.origin = mission.reference = (0., 0., -.04)
+    mission.ground_z = 0.
+    mission.goal = (0., 0., -.5)
+    mission.phase = "TAKEOFF"
+    mission.entered = mission.started = 0.
+    mission.control_requested = mission.arm_requested = True
+    state = state_at(1., mode="OFFBOARD", armed=True, distance_valid=True,
+                     distance_m=.10, xy_valid=True, cs_opt_flow=True)
+    state.receipts.update(distance=1., xy_valid=1., cs_opt_flow=1.)
+    mission.navigate(state, 1., .05)
+    assert not mission.flow_acquired and mission.goal[2] == -cfg.max_tracking_error_m / 2
+    state.distance_m = .11
+    state.receipts.pop("xy_valid")
+    mission.navigate(state, 1., .05)
+    assert not mission.flow_acquired
+    state.receipts["xy_valid"] = 1.
+    mission.navigate(state, 1., .05)
+    assert mission.flow_acquired and mission.goal[2] == -.5
+    state.cs_opt_flow = False
+    assert [a["kind"] for a in mission.navigate(state, 1., .05)] == ["land"]

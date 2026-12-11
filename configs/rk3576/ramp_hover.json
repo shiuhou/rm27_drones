@@ -1,0 +1,21 @@
+{
+  "execution_enabled": false,
+  "device": "/dev/ttyS6",
+  "baud": 921600,
+  "system_id": 1,
+  "component_id": 1,
+  "min_battery_voltage_v": 6.6,
+  "max_tilt_deg": 25,
+  "target_height_m": 0.65,
+  "hover_s": 10,
+  "climb_thrust_init": 0.5,
+  "climb_thrust_max": 0.65,
+  "transition_distance_m": 0.04,
+  "climb_timeout_s": 6,
+  "mission_timeout_s": 35,
+  "launch_thrust_start": 0.35,
+  "position_takeoff": false,
+  "launch_ramp_s": 4.0,
+  "pre_handoff_ceiling_m": 0.5,
+  "continuous_climb": true
+}

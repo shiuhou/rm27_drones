@@ -1,5 +1,87 @@
 # RM27 Onboard — ROADMAP
 
+## 往返 SIH 重驗（2026-12-11）
+
+FAIL：MissionSteps + mission_sitl在新建SIH進程100 s未完成首個3 s停留，最長2.573 s；未前進或返回。清理後已落地上鎖。1kg/GPS SIH與板端光流／simple_hover起飛鏈不同，不能因此批准真機，也沒有證明爬升前饋。證據 `artifacts/flights/sitl/roundtrip-20261211.lraWnBD4/analysis.json`（總倉相對路徑），原始summary保留false。下一步隔離估測／控制鏈，原容差不變。
+
+## 跨線同步快照（2026-12-10）
+
+位置任務收斂與重審已有本地 81 PASS 記錄（simple_hover／mission_steps／visual_mission）；本次文件同步未重跑。四配方共用動作，終態與成功語意已修正；新版未部署，先前 roundtrip／green SIH 失敗未改寫。Non-RL 已有的保存參考與狀態／權限接口見[協作索引](../../../docs/INTEGRATION.md#onboard-non-rl-cooperation)。Non-RL O13 是預設關閉的 zero-physics 候選，並非本機位置任務或實飛控制已合格；接觸／恢復 consumer qualification 尚未完成。以下其他里程碑保留其具名範圍。
+
+2026-12-05 Asia/Shanghai：H1 平台接入補充 PASS。依 V0 載板圖修正 Type-C PD FUSB302 的 DT 父控制器由 I²C5 改為硬體 I²C6（1.8 V、GPIO2_B7 IRQ、I²C6 M0 GPIO0_A2/A5）；保留 I²C5 RTC／GPIO 擴展器。候選離線 FIT 與警告／payload hash 驗證 PASS，rk1 寫入／全讀回／重啟後 Wi-Fi、SSH、`6-0022` 與 `typec_fusb302` 綁定 PASS。此結果只資格化軟體 I²C 路由與 kernel driver，不資格化外接 PD／USB 資料交易；Camera＋raw IMU／時間／標定／VIO 里程碑仍未提前。
+
+2026-12-05 America/New_York：依使用者要求先停用相機路徑、準備飛控台架。由OS04A10 boot339a2273…ccadd切回已保存V0無相機基線0df83ba8…5395，分區尺寸/目前hash/目標hash核對後寫入及全讀回PASS；UART6 serial-getty先disable/now，避免與已接飛控的MAVLink搶占。重啟後boot5a032376-b56c-4738-8c5a-a8556da61fcb，wlan0=10.4.138.70/22，SDIO AIC8800D80枚舉與firmware ready、SSH PASS；getty disabled/inactive。對/dev/ttyS6設定115200 8N1無流控後被動5秒讀取0 bytes，未取得MAVLink心跳，不能宣稱飛控已連通；可能仍需核飛控供電、TX/RX/GND、baud或飛控端串口設定。未發送任何飛控控制/參數/定位訊息。證據為本次SSH輸出及既有boot hashes；下一步先做有界MAVLink被動接收診斷，不啟動自動飛行。
+
+2026-12-04 America/New_York：依使用者明確要求恢復OS04A10測試。五個歷史IP有界TCP檢查僅10.4.138.70回SSH；嚴格host-key登入PASS。由無相機基線0df83ba8…5395恢復原四線CAM0 boot339a22734f044370d3ca948dbc8991135a83cbd0e81641dae51b3ccde47ccadd，核分區/備份/目標完整hash，寫入及全讀回PASS，正常重啟後boot8f71aa23-e542-4509-b228-807863b5ebe7、SSH及完整hash PASS。開機probe及一次8-0036定點probe均ID000000/ret-5，未綁定；不是過往ID530441狀態。test pattern與取圖NOT_RUN，不能套用固定subdev4（現為CSI接收器）。目前實體是否已換回OS04A10/CAM0待使用者確認；未再改lane/PM/供電/IMU/時間/飛控。證據 artifacts/rk1-os04a10-config/restore-test-pattern-20261204.json。板端保持此OS04A10測試boot；AR0234仍為產品相機選擇，本次僅依授權暫時回測歷史模組。
+
+以下記錄限較早測試時點。
+
+2026-12-03 America/New_York 冷啟動對照完成：相機保持接著，板端完全斷電後上電，仍使用V0無相機boot基線0df83ba8…5395。UART6登入PASS，boot5e3a7d3a-6622-4b05-9e80-e02587494274；AR0234 module/I²C節點不存在。mmc2在400/300/200/187.5kHz四次初始化均Timeout，無wlan/IP；SoC單次41.615°C。這排除只由AR0234 driver執行或軟重啟殘留造成，支持相機接入與載板共用電源/電氣/接觸互動，仍非直接量測根因。證據 artifacts/camera-reference-frank-v1/ar0234-cam0-build/{baseline-camera-attached-cold-uart.txt,baseline-camera-attached-cold-summary.json}。下一步停止反覆改driver，量測相機接入前後3.3V、I²C上拉與Wi-Fi供電/RESET；相機身份與影格仍NOT_RUN。
+
+2026-12-03 America/New_York 相機接著/停用配置對照：使用者裝回相機後boot88743764…7616、AR0234候選fb9d1a7b…ef970再現無wlan/SDIO四次初始化逾時及sensor probe -110；第一個SDIO逾時4.681秒早於driver載入7.581秒。核對64MiB分區、原始基線備份0df83ba8…5395和現候選回退副本後，僅boot還原V0無相機基線，寫入/全分區讀回PASS。systemctl reboot後bootfff7356d-6f41-40a6-988d-4d850f937b42、基線hash一致，無ar0234 module/8-0010節點，但SDIO仍四次初始化逾時、無wlan；UART6可登入，SoC單次48.999°C。這是軟重啟對照，不能排除接相機後的電氣/鎖存狀態延續；相機保持接著的基線冷啟動仍NOT_RUN，尚不能宣告載板設計故障。當前板端停留無相機配置，driver及候選映像保留。下一步保持相機接著，實體完全斷電再上電，從UART6核SDIO；此後才決定硬體量測。證據 artifacts/camera-reference-frank-v1/ar0234-cam0-build/{camera-reattached-uart.txt,baseline-control-write-uart.txt,baseline-camera-attached-uart.txt,baseline-camera-attached-summary.json}。
+
+以下均為較早測試時點，當前boot以上述無相機基線為準。
+
+2026-12-03 America/New_York 拔相機對照：使用者回報已拔相機並重新上電；UART6登入PASS，boot4b08d4d9-4e9f-4229-ba34-6491b949a5fa，完整boot仍fb9d1a7b…ef970（與接相機失敗時相同）。SDIO兩functions枚舉、wlan0連RM27-carrier-HKUSTGZ，IP10.4.138.70/22、MAC14:0a:02:3c:89:30；嚴格host-key之ssh -B wlp5s0 rk1成功exit0，同boot ID，當次未匹配SDIO timeout/crash。SoC單次35.153°C，不是受控溫度對比。支持相機接入與故障相關，但一次拔除加重啟仍不能排除間歇性啟動問題，未定位共用電源/電氣根因。未改配置。相機ID與影格仍未成功；下一步先核CAM0模組供電與pinout/電平並量測，不盲改Wi-Fi driver。證據 artifacts/camera-reference-frank-v1/ar0234-cam0-build/{no-camera-wifi-uart.txt,no-camera-wifi-summary.json}。
+
+2026-12-03 最新實測：UART6 115200成功登入rk1，boot ID 371a25cc-3c3b-46d2-ae30-6cc51df9b1b6；完整boot SHA256 fb9d1a7b…ef970與AR0234候選一致。rm27_ar0234已載入，運行DT的I²C8對應2acb0000，驅動解析2 data lanes；啟動probe及一次定點重新probe均在I²C控制器報timeout（ipd0x00/state3），sensor probe -110，未完成driver binding或chip ID識別。drivers_probe寫入exit0僅表示請求受理，不是probe成功。單幀NOT_RUN，H2仍PARTIAL；未進入MIPI串流，不能歸因lane/畫面格式。無wlan且mmc2初始化逾時，SSH最後已知IP仍逾時。SoC單次45.307°C。未改boot/driver配置，未重啟。證據 artifacts/camera-reference-frank-v1/ar0234-cam0-build/{uart6-retry-latest.bin,runtime-detail-uart.txt,runtime-reprobe-uart.txt}。下一步核相機端3.3V、I²C SCL/SDA電位/波形與模組地址/時鐘條件；目前不能區分供電、電氣或路由原因。
+
+以下舊敘述限其原測試時點。
+
+2026-12-03 America/New_York 09:56 最新接入：更換V0載板後，rk1=10.4.138.70、MAC尾碼89:30，boot0df83ba8…5395；UART6與7/7次SSH在180秒閒置觀察通過，SDIO/command-crash錯誤匹配0。上一MAC89:1c載板曾發生SDIO錯誤與命令佇列崩潰，長時穩定與硬體根因尚未資格化。AR0234尚未部署。證據`artifacts/camera-reference-frank-v1/local-access/new-carrier-retry-summary.json`。以下較早BLOCKED/暫停敘述限其測試時點。
+
+2026-12-03 America/New_York 發熱回報：使用者稱V0異常熱、位置未知；已要求斷電但未確認，停止硬體連線重試。電壓/電流/溫度/現boot未知；離線187個CPU/OPP/調壓/溫控/風扇節點相對原始DT無變更，不構成V0電氣或runtime資格。先定位熱點與量供電，證據`artifacts/camera-reference-frank-v1/local-access/thermal-config-review.json`。
+
+2026-12-03 America/New_York 接入更新：使用者已回V0，本機rk1 HostName改10.4.176.93並保留嚴格host key；3次8秒SSH皆timeout255，本機新舊IP及ceo3060新IP TCP22皆逾時。當次boot/SDIO/租約NOT_READ，接入BLOCKED；需取得當次租約/可登入console。此前原開發板ADB成功、AP6275P被carrier DT停用及V0 syslog地址變更證據仍保留，不能冒充本次V0在線。主證據`artifacts/camera-reference-frank-v1/local-access/carrier-return-new-ip.json`。
+
+
+**2026-12-03 America/New_York 更新：** 使用者已換成Frank-S V1圖示AR0234模組；圖紙22-pin／2-data-lane／1920×1080，實裝ID與模式未讀。H2新模組接入前置盤點，舊OS04A10四線配置不沿用；MCLK/NC及1.8V DOVDD對外I²C電平仍待證據。本輪嚴格SSH8秒逾時255，無板端變更；H3既有989筆／974有效raw結果保留。詳相機筆記「2026-12-03 新相機收件」，證據`artifacts/camera-reference-frank-v1/intake.json`。
+
+以下為各歷史批次，當前相機選擇以上述使用者更新為準。
+
+
+> **較早判定（2026-12-03 Asia/Shanghai）：相機USER_PAUSED，H3 raw smoke PASS／整體PARTIAL。** 本輪V0 boot83fae532…0c65，boot339a2273…ccadd不變；version/doctor PASS。ICM-45686 WHO_AM_I三次0xE9，暫時GPIO-SPI＋官方TDK HAL完成5秒／200Hz請求，989筆／15,824bytes，排除15筆啟動後974筆有效。SPI→FIFO→CSV／寄存器讀回／既有VIO IMU格式稽核及sensor關閉／pinmux還原PASS。tick312/313、4次相符回捲；主機delivery197.9216Hz，平均specific-force模長9.78803m/s²。沒有後續invalid或tick異常／FIFO-full觀察，但實體缺樣／飽和未知；名義16µs時鐘CODE_SUPPORTED，clock_qualified=false，軸向／安裝／noise未資格化。新版有界200/400Hz入口與hash來源已備，8 parser tests及PC嚴格C編譯PASS；新版native／30秒400Hz因SSH連線前逾時仍NOT_RUN。UART6未開啟，H10被動接收仍待接入；相機同步／標定／真資料VIO／融合未執行。沒有boot/DT、FC或發布變更。證據 `artifacts/rk1-noncamera/summary.json`；[實裝與資料限制](../../../docs/REAL_HARDWARE.md#rk1-actual-icm-45686-identity-and-raw-diagnostic--2026-12-03-asiashanghai)、[操作入口](../../../deploy/rk3576/carrier_v0/README.md#icm-45686-有界診斷)。
+>
+> 本輪機載回歸376 PASS／30 SKIP／1 FAIL／10 ERROR；後11項同為歷史Non-RL錄製鎖與當前HEAD的reference_codec.py hash不符，已獨立重現，未修改其他任務。新增IMU tests 8/8 PASS；整組回歸不是PASS。
+>
+> 以下為歷史各輪判定；其中的「當前／本輪」不覆寫上方最新非鏡頭工作狀態。
+
+
+> **當前判定（2026-12-02）：使用者確認同款同批 OS04A10，恢復 H2-CAM0；影像仍 FAIL。** 本輪實板6秒baseline、10秒4800=44→64→44單變量、6秒PHY唯讀診斷均0bytes／DMA0、timeout124；A/B還原PASS，PM引用各boot內14→14／7→7。最後boot13237a71…e1c8，完整boot339a2273…ccadd不變；中途boot變化非本輪指令觸發、原因未知，暫時PM修正已重套且當前active。clock/data0～3內部ready均1、settle301/124符合720Mbps配置，仍ECC2；ready不能證明lane電氣品質。H3盤點為繼承證據、raw仍BLOCKED。沒有boot/DT/供電/lane/IMU/飛控變更；有效錄製及180°預覽NOT_RUN。下一步核對實際MIPI收發介面／波形與匹配BSP，不再無差別重試。證據 `artifacts/rk1-os04a10-config/reference-resume-summary.json`，詳[相機續測](../../../docs/notes/openvins_camera_selection.md#同款模組確認後的-cam0-續測2026-12-02)。
+>
+> **收尾接入再次BLOCKED：** 兩次各8秒SSH逾時255、未登入，目前boot／PM狀態UNKNOWN；上述active／idle是最後成功測試的觀察，不代表現在仍在線。失敗記於 `artifacts/rk1-os04a10-config/reference-resume-final-state.json`，未重刷／重啟。
+>
+> 此前H3判定（本輪未重跑）：**IMU唯讀盤點完成，raw採樣BLOCKED**。rk1 boot1ba7f65f…f871，SPI3停用且沒有sensor child/master/device；GPIO3_A0/A1由UART3占用、A2/A3由CAN1占用。SPI3預設CS1還會占圖紙INT1的GPIO2_D7，後續須僅CS0。未見ICM相容driver，唯一IIO為ADC，實裝晶片ID未讀。當輪沒有修改DT/boot或操作飛控。[硬體盤點](../../../docs/REAL_HARDWARE.md#rk1-imu-connection-inventory--2026-12-02)與 `artifacts/rk1-imu-inventory/summary.json` 保存證據。
+>
+> 上一boot的H2證據（2026-12-02）：H2-CAM0 **PM修正於原生取圖鏈PASS，影像FAIL**。同boot 0f11a90d…0644，四線/2688×1520/BG10：修正前6秒2次初始化假錯、PM usage7→9；暫時ftrace函式替換後兩次各6秒，0次假錯、usage9→9，graph不變；仍0bytes/DMA0、ECC2快照60598/59237。卸載/重載對照亦PASS。該驗證boot結束時PM修正module active，未寫boot；本輪新boot已不在，未重套；正式內建整合缺匹配BSP source。供電仍未實量，H2未完成。證據 `artifacts/rk1-os04a10-config/driver-diagnostic/{pm-native-pipeline,pm-runtime-final-state,pm-fix-manifest}.json`；來源補丁與限制見[載板操作手冊](../../../deploy/rk3576/carrier_v0/README.md#os04a10-pm-修正與實板驗證)。
+>
+> 以下各「最新／當前」為此前測試階段，當前狀態以上段為準。
+
+> 當前再測：2026-12-02 使用者now try again後SSH已恢復（此前3次逾時為前一時段），新boot ID1a4c9770-e811-4932-9fc5-bfaee6e88368，完整boot hash339a2273…ccadd相同。相同4lane/2688×1520/BG10/non-HDR首幀8秒timeout124，仍0bytes/0幀；串流2秒快照ECC2=69154、DMA end全0。H2接入恢復PASS、影像FAIL、10秒錄製NOT_RUN。本輪未重啟或修改配置，未碰飛控；180°預覽仍無有效圖可產生。板端wall clock回報2026-04-27，與工作站日期不符，原始記錄保留並另加host觀察時間；不能作曝光/同步證據。最新證據 artifacts/rk1-os04a10-config/cam0-retry-20261202T124908Z.json；板端raw路徑/var/tmp/rm27-camera-diagnostic/cam0-capture/retry-20260427T194911Z.raw。下一步仍是硬體差分對/模組lane核對與軟體PM缺陷的獨立診斷，不能由ECC2單獨確診硬體故障。
+
+> 本次重試：2026-12-02 使用者再要求try again：綁wlp5s0/嚴格host key對rk1=10.4.178.206連續3次SSH皆8秒連線逾時（exit255），未登入、未執行取圖，當前boot/相機狀態UNKNOWN；不能把本輪記為影像再度FAIL。工作站Wi-Fi為10.4.135.84/22，至目標路由存在；無法判定板端供電/租約/網路。H2本輪接入BLOCKED、取圖NOT_RUN；前輪同配置8秒0幀/ECC2=67414僅為繼承證據。本輪無板端變更。證據 artifacts/rk1-os04a10-config/cam0-retry-connect-20261202T124743Z.json。下一步確認rk1供電/Wi-Fi及目前IP，恢復SSH後重用retry_cam0.py；保留原host key，不刷boot、不操作UART6飛控。
+
+> 再測：2026-12-02 再次依使用者要求重試CAM0：SSH嚴格驗證成功，新boot ID25817b59-5e50-49e8-b934-817f5251ec90（本輪未重啟）；完整boot hash仍339a22734f044370d3ca948dbc8991135a83cbd0e81641dae51b3ccde47ccadd，原生8-0036 driver仍綁定。相同4lane/2688×1520/BG10/non-HDR配置做8秒首幀採集，timeout124、0bytes/0幀；串流2秒快照見ECC2=67414、DMA end全0。這是新boot的counter快照，不與先前63265直接當錯誤速率比較。H2影像仍FAIL，尚無180°預覽或10秒有效錄製。本輪未改boot/driver/模式/飛控。證據 artifacts/rk1-os04a10-config/cam0-retry-20261202T123906Z.json；板端raw與JSON /var/tmp/rm27-camera-diagnostic/cam0-capture/retry-20261202T123906Z.*，raw為0bytes。
+
+> 當前H2-CAM0：2026-12-02 H2-CAM0：原生I2C8/0x36讀得0x530441、os04a10 00.01.05綁定與CSI0 graph PASS；boot339a2273…ccadd已完整寫入/讀回，V0重啟/嚴格SSH/完整hash PASS（boot62ad3c98-f98c-487c-a068-f41f5e1d53d6），CAM1僅為隔離測試停用。2688×1520/BG10/non-HDR首幀12秒及兩次4/6秒有界診斷均0bytes/0幀，影像FAIL、10秒錄製NOT_RUN。串流中proc見MIPI ECC2=63265、DMA end全0，優先核對差分腳序/極性/接觸及模組實際lane；不是已證明硬體故障。一次完整I2C trace549次傳輸皆成功，包含0100=01；初始化錯誤不能直接當I2C斷路。實裝kernel反組譯另見s_power保留pm_runtime_get_sync正回傳參與錯誤判定的條件性缺陷，尚未量測該回傳/修改driver，與CSI錯誤因果未定。原始Bayer不旋轉；衍生預覽decode後轉180°，後續算法輸入與標定必須匹配，尚無可旋轉影格。證據 artifacts/rk1-os04a10-config/cam0-native-result.json。
+> 以下「最新」引述按此前階段保留；當前判定以上述原生CAM0首幀診斷為準。
+
+> 最新H2小步：CAM0以可撤除GPIO I2C控制通道讀0x530441身份PASS，暫時模組/adapter88已卸載，無boot改動。原生I2C8/CSI0影像NOT_RUN；CAM1前boot身份PASS、重接後本boot讀取FAIL，非雙路同時驗收。證據 artifacts/rk1-os04a10-config/cam0-temporary-probe-result.json。
+
+> 最新：兩模組接入後CAM1/I2C9已Detected OV530441、driver綁定，晶片身份PASS；init registers寫入有錯、出圖未驗。CAM0/I2C8 disabled尚未測，隨後SSH逾時；H2仍PARTIAL/BLOCKED。證據 artifacts/rk1-os04a10-config/two-camera-first-check.json。
+
+> 最新V0實測：修正版boot30f3f2c7…52ae的載板啟動/Wi-Fi/SSH PASS（rk1=10.4.178.206）；OS04A10身份讀取FAIL ID000000/ret-5、media無sensor，H2仍BLOCKED/取像NOT_RUN。probe期間24MHz與reset軟體切換可觀察，電氣連通未驗；待模組型號/pinout/接口核對。證據 artifacts/rk1-os04a10-config/carrier-return-result.json。
+
+> 本輪補齊修正版原開發板 DEBUG UART0 完整啟動證據：DDR/U-Boot/Linux/Debian及ADB PASS，boot hash30f3f2c7…52ae；有周邊/無相機錯誤，未見Abort/panic。可換V0進H2實板probe，camera/時間/標定仍未驗。證據 artifacts/rk1-os04a10-config/uart0-boot-summary.json。
+
+> 最新：相機修正版 30f3f2c7…52ae 在原開發板連續兩次正常重啟、完整 boot hash 與 ADB PASS；實裝 OS04A10 driver 已執行 probe（未接相機，ID讀取失敗）。已準備使用者斷電換回 V0 載板測試。載板 Wi-Fi／相機身份／取像仍待本配置實測，不作 H2 完成；詳見相機筆記及 artifacts/rk1-os04a10-config/checks.json。
+
+> 最新恢復：rk1 已在原開發板透過 Maskrom 恢復原始 boot，Linux ADB／整分區 SHA256／doctor PASS，UART6 getty inactive。當前相機候選不再生效；V0 與相機仍待驗，根因未定位，不原樣重試。證據 artifacts/rk1-os04a10-config/recovery-result.json。
+
+> 最新：GMAC0 衝突已在候選中修正；相機 boot 17932a13…6a43 已寫入並全分區讀回 PASS，重啟後 SSH 多次逾時，H2 BLOCKED／相機 probe NOT_RUN。loader／原始與成功 Wi-Fi boot 已核 hash；等待原開發板 USB 接入查啟動／恢復。新證據 artifacts/rk1-os04a10-config/activation-result.json；下面未部署的描述為先前階段。
+
+> 2026-12-02 最新實測：rk1 下電重啟後 SSH 恢復，boot hash／備份一致，UART6 getty inactive。CAM1 reset GPIO3_A4 被 GMAC0 的 eth_clk0_25m 占用；既有相機候選不可部署，H2 BLOCKED。詳見相機筆記「上電後實讀」與 artifacts/rk1-os04a10-config/post-power-cycle-check.json。
+
 
 ## 自主任務 main 發布完成（2026-11-30）
 
@@ -24,6 +106,12 @@ Sim219PASS／1SKIP；PX443PASS＋wheel／隔離安裝smokePASS。額外舊契約
 
 ## 1. 當前基線
 
+- 2026-12-02：使用者澄清 OS04A10 為 22-pin 且已接，先前要求 22→15 轉接線不適用；明確要求配置。已核對並原樣保存 81,574-byte 參考 ZIP，23/23 manifest 大小／hash PASS（archive 24 檔），來源 data/hardware/os04a10_reference/。取用模式／時戳／完整性方法，灰度／KLT／測試／舊標定已有相同本機版本，不重複匯入；舊 MaixCAM2 高速／標定／PX4 結果不作 rk1 資格。依 V0／YR7635 pin table 修正 CAM1 reset=GPIO3_A4，移除會占 Wi-Fi pins 的原廠 PWDN／power。已做四-lane 診斷 boot 候選，hash 099baa94…a5af4；固定 node offsets、kernel/resource 逐 byte、FIT hashes、CSI 雙向 endpoint 及 dtc 解碼 PASS，58 warnings 與基線類別／數量相同。原成功 builder 未動。候選 artifacts/rk1-os04a10-config/，board_qualified=false；four-lane 與模組腳序仍未實證。板端成功 boot hash 曾讀回 0df83ba8…5395，但後續 SSH 查 GPIO／恢復通路兩次逾時，尚未部署或重啟。H2 PARTIAL／板端啟用 BLOCKED，恢復 SSH 後核對占用／模組腳序／備份與恢復再進 probe，不因候選離線通過宣稱相機可用。詳見 docs/notes/openvins_camera_selection.md「2026-12-02 參考包取用」。
+
+- 2026-12-02 使用者最新回報已接相機後重新唯讀檢查：SSH 成功，boot ID 已變為 c76b9618-b812-456e-a42a-011369d49444。OS04A10 driver 仍為核心內建，但兩個 OS04A10 DT 節點均為 disable；沒有 OS04A10 I²C driver 綁定，10 個 media topology 均未見相機 sensor。IMX415 6-0037 仍 probe 失敗（ID 000000、ret -5），不是 OS04A10 實測身份。H2 取像 BLOCKED／NOT_RUN，不能用此結果判定相機壞掉。使用者先前更正原盤點時未裝相機，本次才回報接入；兩批不能當成已接相機的相同測試條件。下方插座依 PCB 走線與原理圖對應 CAM1／J321、CSI3／I2C9_M1，屬圖紙配對，未量測導通。證據 artifacts/rk1-camera-connected-20261202T090001Z/；沒有改 DT、重啟、控制 GPIO、取像或操作飛控。下一步核對模組完整型號、轉接線 pinout／lane 數與 CAM1 的 reset／MCLK／供電，再準備相機專用配置，不能只翻 status。
+
+- **H2 相機接入：** 2026-12-02 H2 唯讀盤點完成，取像 BLOCKED。使用者確認 OS04A10 已接，實際插座／完整模組型號待補。rk1 同一 boot ID 23fb6447-e0c7-444a-959a-7b98fc94b052，65 個 video 節點、8 個 subdev、10 個 media topology；未見 sensor entity。CONFIG_VIDEO_OS04A10=y，但 i2c@2ac90000/os04a10_0@36 與 i2c@2ae80000/os04a10_3@36 的 status 均為 disable。原廠 imx415_3@37 為 okay、I²C 6-0037 未綁 driver，開機日誌 Unexpected sensor id(000000), ret(-5)。此為錯配／未配置線索，不是 OS04A10 已探測或硬體損壞證明。v4l2-ctl／media-ctl 可用；未取像、未設定模式，未改 DT／GPIO／服務或飛控。topology 首次 SSH timeout，重試成功；本機首次解析空 JSON 的錯誤已修正處理，不是板端故障。證據 artifacts/rk1-h2-inventory-20261202T082016Z/，summary.json passed=false 僅表示 H2 取像尚未通過。下一步取得實際 CSI 插座／模組接腳來源，核對 I²C／lanes／供電與控制腳，再準備可審閱配置；不盲目啟用原廠節點。
+
 2026-12-02：使用者確認 rk1 IP 未變、飛控接 UART6；本工作站 SSH／實體網卡直連仍失敗。
 H1 接入 BLOCKED，飛控通信 NOT_RUN；恢復後須先核對歷史 ttyS6 getty 占用。
 
@@ -39,7 +127,7 @@ H1 接入 BLOCKED，飛控通信 NOT_RUN；恢復後須先核對歷史 ttyS6 get
 [操作手冊](../../../deploy/rk3576/carrier_v0/README.md)。離線 builder 已重建出與
 成功映像逐 byte 相同的 boot，僅接受該原始 BSP hash；不把這批結果套用到其他硬體。
 
-2026-12-02 H1 更新：rk1 以 8 V／2 A 供電後經 UART6 取得 login，工作站以
+2026-12-02 H1 更新：使用者更正成功當次供電為 2S／520 mAh 電池；8 V／2 A 可調電源屬另一輪未連上且根因未定。經 UART6 取得 login，工作站以
 `ssh -B wlp5s0 rk1` 恢復 SSH。Debian 12／kernel 6.1.141、network／SDIO／SSH
 和 `rm27-onboard doctor` 已唯讀核對；camera／tracking／MAVLink 仍
 `NOT_CONFIGURED`。下一步只進 H2 相機身份／driver／模式盤點。
@@ -193,13 +281,13 @@ P2、P3、P5、P6 的正式數值門檻，需由最終配置、任務與量測�
 
 ## 3. 現在如何推進
 
-2026-11-28 使用者要求規劃「拿到新板後的調試順序」；2026-11-29 回報核心板已到、手飛與光流穩定，並詢問到完整任務的順序。本輪更新基線與規劃說明，沒有實板接入。沿用 `onboard/.agents/plans/plan_sensor_pipeline_01.md` 管理感測管線進度，保留其原 P0／P1 證據，不改寫獨立首飛模擬計畫。
+2026-11-28 使用者要求規劃「拿到新板後的調試順序」；2026-11-29 回報核心板已到、手飛與光流穩定，並詢問到完整任務的順序。2026-12-06 已完成一次實板 UART6／MAV1 的 921600 receive-only check；沿用 `onboard/.agents/plans/plan_sensor_pipeline_01.md` 管理感測管線進度，保留其原 P0／P1 證據，不改寫獨立首飛模擬計畫。
 
 基本自主控制與真實感知可並行：前者沿 FF1，先板端接 PC SITL，再核對真飛控通訊與接管／失效退出，分段驗證依賴現有光流定位的起飛、短程移動與降落；後者沿下列感測順序。FF1 不以 VIO／SLAM／RL 完成作前提。真實 VIO 先旁路記錄，再驗證共同座標、時間、重置與 PX4 融合，之後重驗基本航段。目標感知須另有可信的板面相對幾何，才能進入非接觸接近／退出；指定姿態接觸、分離、飛行與估測恢復、同架次重獲仍逐級驗收。此處是依賴說明，詳細工作與執行範圍留在各既有計畫。
 
 新板順序為：配置／板版及上電前供電核對 → 系統及安裝 → 相機 → raw IMU → 時間映射 → 固定安裝與標定 → 慢速配對資料的 PC 離線診斷 → 快慢比較 → ARM64 同資料回放／live → 並行健康及共同 body frame → 另定 PX4 融合與受控飛行。第一交付是可追溯 Camera＋IMU 記錄與 PC 報告；公開的[相機與地面試驗準備](../../../docs/notes/openvins_camera_selection.md#os04a10-地面試驗準備)保留資料要求與離線入口。
 
-P2 仍 WAITING_HARDWARE、P3 PLANNED，P2／P3 正式數值 gate 在實際配置確認後、資格測試前確定；native pose adapter 仍 INVALID。新板調試、採集、標定、估測器、部署與飛行均未在本次執行，P6 NOT_AUTHORIZED 不變。下視未定、Schur USER_PAUSED，不以多相機／SLAM／訓練阻塞首個單目交付。
+P2 仍 WAITING_HARDWARE、P3 PLANNED，P2／P3 正式數值 gate 在實際配置確認後、資格測試前確定；native pose adapter 仍 INVALID。921600 check 收到訊息且零發送，但因實測測距約 2 cm 低於 8 cm 光流下限、battery／ground／identity admission 未配置而拒絕通過；新板相機採集、標定、估測器、部署與飛行仍未完成，P6 NOT_AUTHORIZED 不變。下視未定、Schur USER_PAUSED，不以多相機／SLAM／訓練阻塞首個單目交付。
 
 2026-11-23 使用者授權 PC 八項準備工作，需求見 [SPEC §7](SPEC.md#7-pc-首飛準備批次2026-11-23)。唯一活動計畫延續 `onboard/.agents/plans/PLAN.md`；P0/P1 已驗收記錄保留於原計畫。
 
@@ -222,7 +310,7 @@ P1 通過：板端真實 USB／Tracking 與跨機 SITL 遙測共同運行，資�
 | 節點 | 最新狀態／日期 | 代碼、配置與證據身份 | 未驗證項 |
 |---|---|---|---|
 | 視覺組 main 交付 | PASS / 2026-11-26 | 保存的 `.agents/runs/vision_delivery/main-publication.json`（總倉根目錄）記錄上述三個 commit、乾淨 clone 與主機 P0 檢查。Git checkout 與 source-only manifest 模式分別驗證。 | 未由發布推定真實感測器、live VIO、PX4 融合或飛行資格；目前遠端 HEAD 需另行查詢。 |
-| ONB-FF1 | PARTIAL / 2026-11-23 | PC ASM2 142 g / 1 ms / flow-range，同腳本1 m→3 m→LAND/disarm 65.078 s；原門檻不變。任務、獨立物理取樣、全armed融合、45項typed參數准入PASS；時鐘偏差範圍1.966 ms。94首飛測試、61 Sim測試PASS；隔離環境228 tests +1115 subtests、CTest/P0安裝PASS。完整證據見 `onboard/.agents/runs/onb-ff1/pc_preparation/summary.json`；[日常入口](../../README.md)。 | 舊1 kg SIH仍FAIL；真實日誌的辨識資料BLOCKED。影像回放PASS但兩個速度候選無收益已撤回，16個均勻可見樣本無確認檢出；UART僅PTY。慣量/力矩/真實flow、獨立留出可靠性、實體連線與飛行未驗證。 |
+| ONB-FF1 | PARTIAL / 2026-12-06 | PC ASM2 142 g / 1 ms / flow-range，同腳本1 m→3 m→LAND/disarm 65.078 s；原門檻不變。新增 RK3576 `/dev/ttyS6 @921600`、MAV1 system 1/component 1 的 10 s receive-only check：3,075 訊息、0 發送、0 斷線／重連；近地 gate、測距 freshness、失效 `ABORT_LAND` 與 921600 UART tests 納入 onboard 回歸，`tests/onboard` 為 380 PASS／41 SKIP。證據 `artifacts/rk1-onboard-check-20261206/summary.json`；[日常入口](../../README.md)。 | check 因測距約 2 cm < 8 cm、battery／ground／identity admission 未配置而 FAIL（安全拒絕）；實測 `PRED_POS_HORIZ_REL` 未建立。舊1 kg SIH仍FAIL；真實日誌的辨識資料、慣量／力矩／真實flow、實體連線 qualification、無槳／系留與飛行未驗證。 |
 | ONB-P0 | ACCEPTED / 2026-11-11 | P0-A～D PASS。ARM64 development release `onboard-b1b76836c6820dd238e493a8`，根基線 `651f8a2`，包 SHA-256 `4f37b7b612e26d59975485d11b3f70ada030424394ee9e3b94edbc9e00f9fa95`。已在 YR-rk3576 的 `/opt/rm27` 安裝並從 `/tmp` 通過版本與 doctor 檢查。 | P0 無剩餘驗收項。 |
 | ONB-P1 | ACCEPTED / 2026-11-11 | P1-A～F PASS。Release `onboard-b5f24de264ad6e8980579e2e` 部署至 YR-rk3576。實拍 1080p MJPG、綠點遮擋再取得、PX4 SIH UDP、60 秒錄製回放、故障隔離及 600 秒並行通過。平均處理 6.40 fps，P95 239 ms，板端送出 0。 | 正式感測器色彩／幾何／時序校準與 VIO 依後續階段。 |
 | ONB-VR | PARTIAL / 2026-11-12 | ROS-free OpenVINS `6948812` 的 ARM64 runner 已在 RK3576 完成 EuRoC 配對資料 0.5×／1× 回放及 PERF-07 的 1× 並行短窗。ONB-VIO-02 增加 V1_03_difficult 原解析度前綴和分段量測。 | 1× 連續期限、真實相機／IMU 同步及最終載板資格。 |

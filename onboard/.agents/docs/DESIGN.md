@@ -41,6 +41,22 @@ CMake 的顯式 `RM27_SOURCE_MANIFEST` 對應 `release.py build-info --source-ma
 
 C++17＋CMake 是無既有合適入口時的初版預設；使用既有相容構建方式亦可。PC 主導開發，ARM64 可先在板端獨立工作區原生編譯，再逐步增加 PC／CI 交叉構建。原生編譯不改變源碼權威。
 
+### V0 IMU bring-up diagnostic
+
+Before persistent SPI3/BSP integration is qualified, the explicitly invoked
+carrier debug tool may temporarily provide CS0-only GPIO SPI. It guards UART3/
+CAN1 ownership, leaves INT1/UART6 alone, stops sensor acquisition, removes the
+controller and restores pinmux at exit; it never writes boot/DT. This adapter
+is not auto-installed or selected as the production runtime producer.
+`onboard/src/icm45686_capture.c` implements the Linux HAL for the pinned TDK
+portable C driver and bounded raw FIFO capture. `onboard/python/icm45686.py`
+checks the SPI/FIFO/CSV/configuration chain and exports the existing VIO raw
+IMU schema; VIO's own validator remains the contract authority. Raw device
+ticks and host read intervals are separate. Unknown acquisition timing,
+clipping/sample-loss counters and sensor→body transform remain unqualified.
+Sources, licenses, byte/time bounds and commands live in the
+[carrier README](../../../deploy/rk3576/carrier_v0/README.md#icm-45686-有界診斷).
+
 ## 2. 初版運行分工
 
 ```text
@@ -572,3 +588,26 @@ SITL 另從 ULog 核對 position／attitude=false、rates=true。最長等待 `m
 `OnboardRecording(..., marker_light={geom_name, emission})` 預設為None；啟用後在update_scene後
 以model geometry ID／objtype精確定位，只改該MjvGeom.emission，不修改MJB、model材質或物理。
 每幀及summary保存原／新發光值與合成光照來源；它是一項可選渲染假設，不是相機／實體燈校準。
+
+## 位置任務步驟
+
+`mission_steps.py` 接收帶時間的狀態並回傳 Decision；四種配方共用同一路徑。
+- `ROUTES` 定義配方的步驟順序；前進與返回只選不同目的地。
+- `Hold` 管理連續合格停留時間，`MoveTo` 管理有界位置參考推進；均不持有串口或發送命令。
+- `MissionSteps` 管理目的地、動作轉換與視覺觀測准入。
+- `simple_hover.py` 擁有預檢、解鎖、垂直參考／前饋、MAVLink、人工接管及 LAND 確認。
+  它把 MissionSteps 的 XY 與共用垂直參考組合後，由唯一位置輸出口發送；動作轉換不歸零爬升前饋。
+- `mission_replay` 讀取 JSONL，保存輸入、決策、階段事件與程式雜湊；不發命令。
+
+hover/forward 舊決策分支已移除。已部署舊 JSON 未含 recipe 時，只按 forward_distance_m 解析一次任務種類，
+不另保留執行器；現行設定明示 recipe。歷史姿態起飛設定仍有使用與回歸責任，保留其爬升控制，
+進入位置階段後也共用上述動作。未整合 first_flight 等獨立研究入口，亦未抽取其他腳本的遙測讀取器。
+
+Decision.success 僅在正常路線完成時成立，land 表示降落決策；MissionSteps 保存終態。
+視覺失鎖的應變返航保留 failure 原因。replay、SIH probe 消費 success；板端 mission_completed
+還要求生命週期 DONE，CLI 按此回傳退出碼。Hold、MoveTo、ACQUIRE 的正常轉換均呼叫 next_step，
+查同一 ROUTES 表，異常返航另行顯式處理。validate_config 僅要求當前起飛策略的必要控制設定。
+
+## 跨線接口索引
+
+與 Non-RL 的所有權、實際調用鏈和控制量差異集中在[協作入口](../../../docs/INTEGRATION.md#onboard-non-rl-cooperation)。位置動作不直接承接接觸控制；保存參考復用既有 reference_tracking，狀態／權限交接復用 rm27_exchange，不再複製追蹤器。

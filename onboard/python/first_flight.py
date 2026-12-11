@@ -6,6 +6,12 @@ import json
 import math
 from pathlib import Path
 
+# MAVLink ESTIMATOR_STATUS flag values used by the near-ground gate. Keep this
+# module independent from the transport implementation.
+ESTIMATOR_POS_HORIZ_REL = 8
+ESTIMATOR_PRED_POS_HORIZ_REL = 256
+ESTIMATOR_CONST_POS_MODE = 128
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -36,11 +42,19 @@ class Settings:
     max_duration_s: float = 120.0
     rate_hz: float = 20.0
     max_loop_gap_s: float = .25
+    near_ground_transition_m: float = .15
+    flow_min_ground_distance_m: float = .08
+    flow_transition_enabled: bool = False
+    near_ground_gate_enabled: bool = False
 
     def __post_init__(self):
         optional = {"initial_reference_height_m", "min_battery_voltage_v"}
         for name, value in asdict(self).items():
             if name in optional and value is None:
+                continue
+            if name in ("near_ground_gate_enabled", "flow_transition_enabled"):
+                if type(value) is not bool:
+                    raise ValueError(f"{name} must be boolean")
                 continue
             if type(value) not in (int, float) or not math.isfinite(value):
                 raise ValueError(f"{name} must be finite")
@@ -56,6 +70,8 @@ class Settings:
                 self.heartbeat_ttl_s <= 3 and self.rc_ttl_s <= 2 and
                 self.command_timeout_s <= 10 and self.phase_timeout_s <= 60 and
                 self.position_tolerance_m < self.max_tracking_error_m and
+                .05 <= self.near_ground_transition_m <= .5 and
+                .02 <= self.flow_min_ground_distance_m <= .2 and
                 self.height_tolerance_m < self.max_tracking_error_m and
                 self.yaw_tolerance_deg < self.max_yaw_error_deg <= 45):
             raise ValueError("Settings exceed this bounded first-flight candidate")
@@ -80,6 +96,13 @@ class FlightState:
     epoch: int = 0
     receipts: dict = field(default_factory=dict)
     heartbeat_base_mode: int = None
+    distance_m: float = float("nan")
+    distance_valid: bool = False
+    estimator_flags: int = 0
+    cs_opt_flow: bool | None = None
+    xy_valid: bool | None = None
+    at_rest: bool = False
+    pred_pos_horiz_rel: bool = False
 
 
 def fresh(state, channel, now, limit):
@@ -138,7 +161,7 @@ class RateHandover:
                     first_rate_issued_s=self.first_rate_issued_s, released=self.released, timeout_s=self.timeout_s)
 
 
-def health_errors(state, now, config, *, preflight=False):
+def health_errors(state, now, config, *, preflight=False, ground_z=None, before_takeoff=True):
     errors = []
     for name in ("heartbeat", "position", "attitude", "estimator", "landed", "battery", "rc"):
         ttl = config.heartbeat_ttl_s if name == "heartbeat" else (
@@ -150,7 +173,26 @@ def health_errors(state, now, config, *, preflight=False):
             not all(math.isfinite(value) for value in (*state.position, *state.velocity,
                                                        state.yaw, state.tilt, state.battery_v))):
         errors.append("invalid_numeric_state")
-    if not state.navigation_valid:
+    reference_z = (state.position[2] + config.initial_reference_height_m
+                   if ground_z is None and config.initial_reference_height_m is not None else ground_z)
+    height_agl = (reference_z - state.position[2] if reference_z is not None else abs(state.position[2]))
+    near_ground = height_agl < config.near_ground_transition_m
+    if config.near_ground_gate_enabled and near_ground:
+        if before_takeoff:
+            if not state.landed:
+                errors.append("near_ground_landed_required")
+            if math.hypot(*state.velocity) > config.speed_tolerance_m_s:
+                errors.append("vehicle_not_stationary")
+        if not state.estimator_flags & ESTIMATOR_POS_HORIZ_REL:
+            errors.append("near_ground_pos_horiz_rel_required")
+        if (not fresh(state, "distance", now, config.state_ttl_s) or
+                not state.distance_valid or
+                not math.isfinite(state.distance_m) or state.distance_m <= 0):
+            errors.append("near_ground_distance_invalid")
+    elif not state.navigation_valid or (config.near_ground_gate_enabled and not state.pred_pos_horiz_rel):
+        # At and above the transition height, active predicted horizontal
+        # aiding is mandatory. Mission.step converts this into ABORT_LAND
+        # once control has been requested.
         errors.append("navigation_invalid")
     if not state.rc_ok:
         errors.append("rc_unavailable")
@@ -163,13 +205,17 @@ def health_errors(state, now, config, *, preflight=False):
     if state.tilt > math.radians(config.max_tilt_deg):
         errors.append("excessive_tilt")
     if preflight:
+        if config.flow_transition_enabled:
+            for field, ttl in (("cs_opt_flow", config.estimator_ttl_s), ("xy_valid", config.state_ttl_s)):
+                if getattr(state, field) is None or not fresh(state, field, now, ttl):
+                    errors.append("unavailable_" + field)
         if config.initial_reference_height_m is None:
             errors.append("ground_reference_not_configured")
         if state.armed or not state.landed or state.mode != "POSCTL":
             errors.append("requires_disarmed_grounded_POSCTL")
         if not state.prearm_ok:
             errors.append("px4_prearm_not_healthy")
-        if math.dist(state.velocity, (0, 0, 0)) > config.speed_tolerance_m_s:
+        if "vehicle_not_stationary" not in errors and math.hypot(*state.velocity) > config.speed_tolerance_m_s:
             errors.append("vehicle_not_stationary")
     return errors
 
@@ -187,6 +233,8 @@ class Mission:
         self.started = self.entered = self.last_tick = None
         self.stable_since = None
         self.origin = self.reference = self.goal = None
+        self.flow_acquired = False
+        self.ground_z = None
         self.yaw = self.epoch = None
         self.speed = 0.
         self.reason = None
@@ -278,7 +326,7 @@ class Mission:
                 self.transition("FAILED", now)
             elif (self.phase == "LAND" and state.mode == "OFFBOARD" and
                   now - self.entered <= self.config.command_timeout_s):
-                errors = health_errors(state, now, self.config)
+                errors = health_errors(state, now, self.config, ground_z=self.ground_z, before_takeoff=False)
                 if errors or state.epoch != self.epoch:
                     self.reason = "landing_reference_invalid:" + ",".join(errors)
                     self.transition("ABORT_LAND", now)
@@ -288,15 +336,18 @@ class Mission:
         if now - self.started > self.config.max_duration_s:
             return self.abort("mission_timeout", state, now)
         if self.phase == "PREFLIGHT":
-            errors = health_errors(state, now, self.config, preflight=True)
+            errors = health_errors(state, now, self.config, preflight=True, ground_z=self.ground_z)
             if errors:
                 if now - self.entered > self.config.command_timeout_s:
                     return self.abort("preflight:" + ",".join(errors), state, now)
                 return []
             self.origin = self.reference = tuple(state.position)
+            self.ground_z = self.origin[2] + self.config.initial_reference_height_m
             self.yaw, self.epoch = state.yaw, state.epoch
             self.transition("PRIME", now)
             return [self.setpoint(now)]
+        if not fresh(state, "heartbeat", now, self.config.heartbeat_ttl_s):
+            return self.abort("stale_heartbeat", state, now)
         if self.phase in ("PRIME", "OFFBOARD"):
             allowed_modes = ("POSCTL",) if self.phase == "PRIME" else ("POSCTL", "OFFBOARD")
             if state.armed or state.mode not in allowed_modes:
@@ -307,7 +358,8 @@ class Mission:
             self.reason = "offboard_released_no_automatic_reentry"
             self.transition("TAKEOVER", now)
             return []
-        errors = health_errors(state, now, self.config)
+        errors = health_errors(state, now, self.config, ground_z=self.ground_z,
+                               before_takeoff=self.phase in ("PRIME", "OFFBOARD", "ARM"))
         # After ARM is sent, newer position/status may precede armed HEARTBEAT.
         # Hold the reference and await confirmation; all tracking/health limits
         # and the bounded arming timeout still apply during this interval.
@@ -358,6 +410,22 @@ class Mission:
 
     def navigate(self, state, now, dt):
         """Advance the route after the common health and authority checks."""
+        if self.config.flow_transition_enabled:
+            fresh_flags = (fresh(state, "cs_opt_flow", now, self.config.estimator_ttl_s)
+                           and fresh(state, "xy_valid", now, self.config.state_ttl_s))
+            aiding = fresh_flags and state.cs_opt_flow is True and state.xy_valid is True
+            range_ok = (fresh(state, "distance", now, self.config.state_ttl_s)
+                        and state.distance_valid and math.isfinite(state.distance_m))
+            if self.flow_acquired and not (aiding and range_ok):
+                return self.abort("flow_transition_lost", state, now)
+            if self.phase == "TAKEOFF" and not self.flow_acquired:
+                if aiding and range_ok and state.distance_m > .10:
+                    self.flow_acquired = True
+                    self.goal = (*self.origin[:2], self.ground_z - self.config.height_m)
+                else:
+                    self.goal = (*self.origin[:2], self.ground_z - min(self.config.max_tracking_error_m / 2, self.config.height_m))
+                    self.advance_reference(dt, self.config.vertical_speed_m_s, state.position)
+                    return [self.setpoint(now)]
         if self.phase in ("TAKEOFF", "FORWARD"):
             speed = self.config.vertical_speed_m_s if self.phase == "TAKEOFF" else self.config.forward_speed_m_s
             self.advance_reference(dt, speed, state.position)
@@ -389,6 +457,8 @@ def load_config(path, *, extra_sections=()):
             type(config["execution_enabled"]) is not bool):
         raise ValueError("Unsupported first-flight configuration")
     settings = Settings(**config["mission"])
+    if config["execution_enabled"] and not settings.near_ground_gate_enabled:
+        raise ValueError("Execution requires the near-ground optical-flow admission gate")
     return config, settings
 
 

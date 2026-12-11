@@ -29,6 +29,9 @@
     "landing_timeout_s": 30.0,
     "max_duration_s": 120.0,
     "rate_hz": 20.0,
-    "max_loop_gap_s": 0.25
+    "max_loop_gap_s": 0.25,
+    "near_ground_transition_m": 0.15,
+    "flow_min_ground_distance_m": 0.08,
+    "near_ground_gate_enabled": true
   }
 }

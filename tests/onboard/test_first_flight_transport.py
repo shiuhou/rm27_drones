@@ -86,7 +86,7 @@ def virtual_uart(tmp_path):
     device = tmp_path / "uart"
     device.symlink_to(os.ttyname(slave))
     fds = [master, slave]
-    yield dict(transport="serial", device=str(device), baud=115200, system=1, component=1,
+    yield dict(transport="serial", device=str(device), baud=921600, system=1, component=1,
                reconnect_s=.05), fds
     for fd in fds:
         try:
@@ -135,7 +135,11 @@ def test_complete_model_identity_reads_remain_bounded_and_changed_filter_is_bloc
 
 
 def test_reference_model_dependencies_cannot_be_omitted_or_redeclared_in_admission():
-    from reference_tracking import RATE_ADAPTER_PROFILE, load_candidate, rate_adapter_model_identity
+    from reference_tracking import (DEFAULT_CANDIDATE, RATE_ADAPTER_PROFILE, load_candidate,
+                                    rate_adapter_model_identity)
+
+    if not (DEFAULT_CANDIDATE / "trace.jsonl.gz").is_file():
+        pytest.skip("The original local Non-RL candidate recording is unavailable")
 
     model = rate_adapter_model_identity(load_candidate())
     reference = dict(rate_adapter=dict(profile=RATE_ADAPTER_PROFILE, model_identity=model,
