@@ -11,6 +11,9 @@ import hashlib
 import io
 import json
 import math
+import subprocess
+import sys
+from types import ModuleType
 from pathlib import Path
 
 import numpy as np
@@ -65,6 +68,56 @@ def _read(path, limit, expected=None):
     return raw, {"path": str(path.resolve()), "sha256": digest}
 
 
+def _archived_codec(directory, expected):
+    """The original runtime archive omitted the codec. Recover its exact Git blob once."""
+    supplied = directory / "runtime_sources/reference_codec.py"
+    if supplied.exists():
+        return supplied
+    path = ROOT / ".agents/runs/paired_nominal_hold2" / expected / "reference_codec.py"
+    if not path.exists():
+        revision = "54a375141dd77180123fb1ea912ea5cec17779f4"
+        blob = f"{revision}:components/rm27_non_rl/rm27_non_rl/reference_codec.py"
+        result = subprocess.run(["git", "-C", str(ROOT), "cat-file", "blob", blob],
+                                capture_output=True, timeout=10)
+        if result.returncode or hashlib.sha256(result.stdout).hexdigest() != expected:
+            raise ValueError(f"Missing pinned codec {blob}. Supply the original at {supplied}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as out:
+            out.write(result.stdout)
+    return path
+
+
+def _recorded_modules(directory, saved_hashes, sources):
+    """Use only verified source bytes, never the active Non-RL package or cached pyc files."""
+    prefix = "components/rm27_non_rl/rm27_non_rl/"
+    codec = _archived_codec(directory, saved_hashes[prefix + "reference_codec.py"])
+    paths = (directory / "runtime_sources/asm2_contact_control.py", codec)
+    verified = []
+    for path in paths:
+        key = prefix + path.name
+        raw, sources[key] = _read(path, 2 * 1024**2, saved_hashes[key])
+        verified.append((path, raw))
+
+    # The decoder imports .asm2_contact_control. Give each recording a private
+    # package during initialization, without changing the process search path.
+    name = f"_paired_hold_{id(verified):x}"
+    package = ModuleType(name)
+    package.__path__ = []
+    sys.modules[name] = package
+    try:
+        for path, raw in verified:
+            module = ModuleType(f"{name}.{path.stem}")
+            module.__file__, module.__package__ = str(path), name
+            sys.modules[module.__name__] = module
+            setattr(package, path.stem, module)
+            exec(compile(raw, str(path), "exec", dont_inherit=True), module.__dict__)
+        return package
+    finally:
+        for path, _ in verified:
+            sys.modules.pop(f"{name}.{path.stem}", None)
+        sys.modules.pop(name, None)
+
+
 @dataclass(frozen=True)
 class SavedReference:
     record: dict
@@ -78,6 +131,7 @@ class SavedReference:
     hold_duration_s: float
     start_position_saved_m: tuple
     goal_position_saved_m: tuple
+    controller: ModuleType
 
     @property
     def duration_s(self):
@@ -160,7 +214,6 @@ class PreparedRateAdapter:
 
 def prepare_rate_adapter(candidate, *, profile, expected_model_sha256, rate_hz=50.):
     """Construct the bounded feedforward before transport/arming, once per mission."""
-    from rm27_non_rl.asm2_contact_control import _reference_angular_velocity
 
     if profile != RATE_ADAPTER_PROFILE or type(rate_hz) not in (int, float) or rate_hz != 50.:
         raise ValueError("Reference rate adapter requires its explicit roll-only 50 Hz profile")
@@ -172,7 +225,8 @@ def prepare_rate_adapter(candidate, *, profile, expected_model_sha256, rate_hz=5
     if len(times) != 3001 or times[-1] != 3.:
         raise ValueError("Reference rate adapter requires the original 1 s motion plus 2 s hold")
     references = np.asarray([candidate.reference.at(candidate.start_s + time) for time in times])
-    nominal = np.asarray([_reference_angular_velocity(a, j) for _, _, a, j in references])
+    angular_velocity = candidate.controller._reference_angular_velocity
+    nominal = np.asarray([angular_velocity(a, j) for _, _, a, j in references])
     if (nominal.shape != (3001, 3) or not np.isfinite(nominal).all()
             or np.any(np.abs(nominal[:, 1:]) > 1e-12)):
         raise ValueError("Prepared reference must have finite roll-only nominal angular feedforward")
@@ -193,7 +247,6 @@ def prepare_rate_adapter(candidate, *, profile, expected_model_sha256, rate_hz=5
 def load_candidate(candidate_dir=DEFAULT_CANDIDATE, *, expected_trace_sha256=DEFAULT_TRACE_SHA256,
                    aircraft_registry=DEFAULT_REGISTRY):
     """Load the named 8.89 s adoption, preserving its complete reference ancestry."""
-    from rm27_non_rl import reference_codec, asm2_contact_control
     from rm27_contact_physics import control, model, teacher_interface
 
     if (not isinstance(expected_trace_sha256, str) or len(expected_trace_sha256) != 64
@@ -209,8 +262,6 @@ def load_candidate(candidate_dir=DEFAULT_CANDIDATE, *, expected_trace_sha256=DEF
     saved_hashes = identity["before"]
     sources = {}
     for module, key in (
-        (reference_codec, "components/rm27_non_rl/rm27_non_rl/reference_codec.py"),
-        (asm2_contact_control, "components/rm27_non_rl/rm27_non_rl/asm2_contact_control.py"),
         (control, "components/rm27_sim/packages/physics/src/rm27_contact_physics/control.py"),
         (model, "components/rm27_sim/packages/physics/src/rm27_contact_physics/model.py"),
         (teacher_interface, "components/rm27_sim/packages/physics/src/rm27_contact_physics/teacher_interface.py"),
@@ -245,7 +296,8 @@ def load_candidate(candidate_dir=DEFAULT_CANDIDATE, *, expected_trace_sha256=DEF
                 record = row["continuation_reference"]
     if record is None:
         raise ValueError("Recorded continuation reference is missing")
-    reference = reference_codec.reference_from_record(record)
+    recorded = _recorded_modules(directory, saved_hashes, sources)
+    reference = recorded.reference_codec.reference_from_record(record)
     settings = config["post_recovery_continuation"]
     motion, hold = settings["duration_s"], settings["hold_s"]
     if (motion, hold, settings["displacement_m"]) != (1., 2., .04):
@@ -270,15 +322,13 @@ def load_candidate(candidate_dir=DEFAULT_CANDIDATE, *, expected_trace_sha256=DEF
         displacement_saved_m=(finish[0] - start[0]).tolist(), mass_kg=metadata["mass_kg"],
         scope="SAVED_REFERENCE_CTBR_RESPONSE_NOT_ORIGINAL_DIRECT_MOTOR_CONTACT_OR_RECOVERY")
     return SavedReference(record, reference, config, metadata, receipt, reference.start, reference.end,
-                          motion, hold, tuple(start[0]), tuple(finish[0]))
+                          motion, hold, tuple(start[0]), tuple(finish[0]), recorded.asm2_contact_control)
 
 
 class SavedReferenceTracker:
     """Frozen registration, stamped short prediction and prepared roll feedforward."""
 
     def __init__(self, candidate, *, hover_goal_ned_m, initial_yaw_rad, start_host_s, rate_hz, prepared_adapter):
-        from rm27_non_rl.asm2_contact_control import ApproachTracker
-
         hover = np.asarray(hover_goal_ned_m, dtype=float)
         if (not isinstance(candidate, SavedReference) or hover.shape != (3,) or not np.isfinite(hover).all()
                 or any(type(v) not in (int, float) or not math.isfinite(v)
@@ -297,7 +347,7 @@ class SavedReferenceTracker:
             array.setflags(write=False)
         config = deepcopy(candidate.config)
         config["control_dt_s"] = 1. / rate_hz
-        self.tracker = ApproachTracker(deepcopy(candidate.metadata), config)
+        self.tracker = candidate.controller.ApproachTracker(deepcopy(candidate.metadata), config)
         self.source_identity = self.last_host_s = self.last_acquisition_ns = None
         self.last_diagnostic = None
         self.receipt = dict(hover_goal_ned_m=self.hover.tolist(), initial_yaw_rad=initial_yaw_rad,

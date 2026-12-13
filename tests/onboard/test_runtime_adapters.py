@@ -97,6 +97,38 @@ def test_saved_reference_loads_original_ancestry_model_and_observed_hold(saved_r
     json.dumps(candidate.receipt, allow_nan=False)
 
 
+@pytest.mark.parametrize("changed", ["reference_codec.py", "asm2_contact_control.py"])
+def test_saved_reference_checks_both_frozen_modules_before_import(tmp_path, saved_reference_candidate, changed):
+    from reference_tracking import DEFAULT_CANDIDATE, load_candidate
+
+    for name in ("trace.jsonl.gz", "config.json", "experiment_identity.json"):
+        (tmp_path / name).symlink_to(DEFAULT_CANDIDATE / name)
+    archive = tmp_path / "runtime_sources"
+    archive.mkdir()
+    for name in ("reference_codec.py", "asm2_contact_control.py"):
+        entry = saved_reference_candidate.receipt["sources"]["components/rm27_non_rl/rm27_non_rl/" + name]
+        (archive / name).write_bytes(Path(entry["path"]).read_bytes())
+    with (archive / changed).open("ab") as stream:
+        stream.write(b"\nraise AssertionError('unverified module loaded')\n")
+    with pytest.raises(ValueError, match="SHA256 mismatch.*" + changed):
+        load_candidate(tmp_path)
+
+
+def test_saved_reference_keeps_current_non_rl_imports_isolated(saved_reference_candidate):
+    from rm27_non_rl import asm2_contact_control, reference_codec
+    from reference_tracking import load_candidate
+
+    original_path = sys.path.copy()
+    candidate = load_candidate()
+    assert candidate.controller is not asm2_contact_control
+    assert isinstance(candidate.reference, candidate.controller.Reference)
+    assert not isinstance(candidate.reference, reference_codec.Reference)
+    assert sys.modules["rm27_non_rl.asm2_contact_control"] is asm2_contact_control
+    assert sys.modules["rm27_non_rl.reference_codec"] is reference_codec
+    assert sys.path == original_path
+    assert candidate.receipt["sources"] == saved_reference_candidate.receipt["sources"]
+
+
 def test_saved_reference_rejects_modified_source_before_decoding(tmp_path, saved_reference_candidate):
     from reference_tracking import load_candidate
     (tmp_path / "trace.jsonl.gz").write_bytes(b"altered trajectory")
