@@ -208,3 +208,25 @@ def test_reference_report_separates_landing_output_and_original_hold_accuracy(tm
         assert "CTBR 命令筆數 0" in text and "incomplete_mission_coverage" in text
     assert "落地與 disarmed 不代表參考追蹤通過" in text
     assert all(hashlib.sha256(p.read_bytes()).hexdigest() == digest for p, digest in before.items())
+def test_sih_report_scopes_workflow_pass_and_preserves_unknown(tmp_path):
+    (tmp_path / "summary.json").write_text(json.dumps({
+        "verification": "PX4 SIH synthetic-map workflow", "passed": True, "phase": "LAND"}))
+    (tmp_path / "trace.jsonl").write_text("{}\n")
+    text = report.render_report(tmp_path).read_text()
+    assert "SIH 配方流程：PASS" in text and "獨立物理驗收需另查" in text
+    assert "首飛任務紀錄：PASS" not in text
+
+
+def test_sih_hold_uses_joint_consecutive_samples_and_refuses_gaps():
+    from rm27.experiments.sih_review import residence
+
+    path = [(0, 0., 0., 0.)] + [(t, 0., 0., -.6) for t in range(100000, 3300000, 100000)]
+    assert residence(path, 100000, 3200000, .6, 3)["sampled_home_requirement"] == "MET"
+    path[16] = (1600000, .16, 0., -.6)
+    result = residence(path, 100000, 3200000, .6, 3)
+    assert result["height_only_s"] == 3 and result["joint_s"] == 1.4
+    assert result["sampled_home_requirement"] == "FAIL"
+    with pytest.raises(ValueError, match="incomplete"):
+        residence(path[:16] + path[17:], 100000, 3200000, .6, 3)
+    with pytest.raises(ValueError, match="unordered"):
+        residence(path[:16] + path[15:], 100000, 3200000, .6, 3)

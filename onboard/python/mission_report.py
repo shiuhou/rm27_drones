@@ -296,10 +296,14 @@ def render_report(run_directory, output=None):
         physical_xy.append((point[0], point[1]) if _vector(point) else None)
         physical_height.append((t, point[2]) if _vector(point) and _finite(t) else None)
     final = mission.get("final_state", {})
-    parts = [f"<h1>首飛任務紀錄：{_status(summary)}</h1>",
+    workflow = str(summary.get("verification", "")).startswith("PX4 SIH")
+    title = "SIH 配方流程" if workflow else "首飛任務紀錄"
+    parts = [f"<h1>{title}：{_status(summary)}</h1>",
              f"<p class='muted'>{escape(str(directory))}</p>",
              "<p>離線展示已保存的紀錄；未重飛、未重新驗收。估測、物理真值與 ULog 時間分開顯示。</p>",
              f"<p class='notice'>{escape(_first_failure(summary, mission, trace))}</p>"]
+    if workflow:
+        parts.append("<p class='notice'>這項結果只反映流程。獨立物理驗收需另查同趟紀錄。</p>")
     if issues:
         parts.append("<p class='notice'>報告資料不完整（BLOCKED）：" + escape("；".join(issues)) + "。</p>")
     parts.append(_table(("項目", "已記錄內容"), [
