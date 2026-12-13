@@ -1,5 +1,5 @@
 """Deterministic position mission steps. Coordinates are metres in local NED."""
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Optional
 import math
 
@@ -10,6 +10,34 @@ ROUTES = {
     "green_standoff": ("HOLD_HOME", "ACQUIRE", "MOVE_OUT", "HOLD_REMOTE", "MOVE_HOME", "HOLD_RETURN", "LAND"),
 }
 RECIPES = tuple(ROUTES)
+MAX_STEP_S = .100
+
+
+def _number(value):
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+@dataclass
+class PositionStream:
+    """Monotonic NED samples within one PX4 boot epoch. Polls do not refresh a sample."""
+    stamp_ms: Optional[int] = None
+    position: Optional[tuple] = None
+    error: Optional[str] = None
+
+    def accept(self, stamp, position):
+        if self.error:
+            return False
+        if (type(stamp) is not int or stamp < 0 or not isinstance(position, (tuple, list))
+                or len(position) != 3 or not all(map(_number, position))):
+            self.error = "invalid position or source time"
+            return False
+        position = tuple(position)
+        if self.stamp_ms is not None and stamp <= self.stamp_ms:
+            if stamp < self.stamp_ms or position != self.position:
+                self.error = "position clock reversed or conflicting sample"
+            return False
+        self.stamp_ms, self.position = stamp, position
+        return True
 
 
 @dataclass(frozen=True)
@@ -20,14 +48,67 @@ class Observation:
     frame: str = "local_ned"
 
     def __post_init__(self):
-        if not math.isfinite(self.captured_s) or not math.isfinite(self.bearing_rad):
+        if not _number(self.captured_s) or not _number(self.bearing_rad):
             raise ValueError("observation timestamp and bearing must be finite")
+
+    @classmethod
+    def from_record(cls, fields):
+        if (not isinstance(fields, dict) or set(fields) != {"target_id", "captured_s", "bearing_rad", "frame"}
+                or not all(isinstance(fields[k], str) and fields[k].strip() for k in ("target_id", "frame"))):
+            raise ValueError("invalid visual observation or missing frame")
+        return cls(**fields)
+
+
+@dataclass(frozen=True)
+class RecipeInput:
+    """One host's observation at a decision boundary. No transport or clock access."""
+    t: float
+    pos_ned: Optional[tuple]
+    mode: str
+    armed: bool
+    position_valid: bool
+    reset_counter: Optional[int]
+    advance: bool
+    visual: Optional[Observation] = None
+    position_source_ms: Optional[int] = None
+
+    def __post_init__(self):
+        if not _number(self.t):
+            raise ValueError("invalid t")
+        if not isinstance(self.mode, str) or not self.mode.strip():
+            raise ValueError("invalid mode")
+        if any(type(v) is not bool for v in (self.armed, self.position_valid, self.advance)):
+            raise ValueError("invalid armed, position_valid or advance")
+        if self.reset_counter is not None and (type(self.reset_counter) is not int or self.reset_counter < 0):
+            raise ValueError("invalid reset_counter")
+        if self.position_source_ms is not None and (type(self.position_source_ms) is not int or self.position_source_ms < 0):
+            raise ValueError("invalid position source time")
+        if self.pos_ned is not None:
+            object.__setattr__(self, "pos_ned", tuple(self.pos_ned))
+
+    @classmethod
+    def from_record(cls, row):
+        """Rebuild only explicitly recorded inputs. A missing reset counter is unknown."""
+        if not isinstance(row, dict):
+            raise ValueError("expected object")
+        required = {"t", "pos_ned", "home_ned", "yaw", "position_valid", "reset_counter", "mode", "armed", "advance"}
+        if missing := required - row.keys():
+            raise ValueError(f"missing {sorted(missing)}")
+        for key in ("pos_ned", "home_ned"):
+            v = row[key]
+            if not isinstance(v, (tuple, list)) or len(v) != 3 or not all(map(_number, v)):
+                raise ValueError(f"invalid {key}")
+        if not _number(row["yaw"]) or row["reset_counter"] is None:
+            raise ValueError("invalid yaw or reset_counter")
+        visual = Observation.from_record(row["visual"]) if row.get("visual") is not None else None
+        return cls(row["t"], row["pos_ned"], row["mode"], row["armed"], row["position_valid"],
+                   row["reset_counter"], row["advance"], visual, row.get("position_source_ms"))
 
 
 @dataclass(frozen=True)
 class Decision:
     phase: str
-    goal: tuple
+    goal: Optional[tuple]
     reason: str
     land: bool = False
     success: bool = False
@@ -67,16 +148,29 @@ def validate(config):
 
 @dataclass
 class Hold:
-    """Continuous residence timer. Caller supplies arrival/health eligibility."""
+    """Require continuous residence on both the decision and position clocks when supplied."""
     duration_s: float
     since: Optional[float] = None
+    source_since_ms: Optional[int] = None
+    last_source_ms: Optional[int] = None
 
-    def update(self, now, eligible):
+    def reset(self):
+        self.since = self.source_since_ms = self.last_source_ms = None
+
+    def _continuous(self, source_ms):
+        if self.last_source_ms is None or source_ms is None:
+            return source_ms is self.last_source_ms
+        return 0 <= source_ms - self.last_source_ms <= MAX_STEP_S * 1000
+
+    def update(self, now, eligible, source_ms=None):
         if not eligible:
-            self.since = None
-        elif self.since is None:
-            self.since = now
-        return self.since is not None and now - self.since >= self.duration_s
+            self.reset()
+            return False
+        if self.since is None or not self._continuous(source_ms):
+            self.since, self.source_since_ms = now, source_ms
+        self.last_source_ms = source_ms
+        return (now - self.since >= self.duration_s and
+                (source_ms is None or source_ms - self.source_since_ms >= self.duration_s * 1000))
 
 
 @dataclass(frozen=True)
@@ -108,13 +202,14 @@ class MissionSteps:
         self.lost_since = None
         self.failure = self.terminal = None
         self.reset_counter = reset_counter
+        self.recorded_steps = 0
         distance = config.get("forward_distance_m", 0.0)
         self.destination = (home[0] + distance * math.cos(yaw),
                             home[1] + distance * math.sin(yaw), self.goal[2])
 
     def change(self, phase, now):
         self.phase, self.entered = phase, now
-        self.hold.since = None
+        self.hold.reset()
 
     def next_step(self, now):
         sequence = ROUTES[self.recipe]
@@ -124,21 +219,38 @@ class MissionSteps:
         self.terminal = Decision(self.phase, self.goal, reason, True, success)
         return self.terminal
 
-    def step(self, now, pos, *, valid=True, visual=None, reset_counter=0, advance=True):
+    def within_hold(self, pos):
+        return (abs(pos[2] - self.goal[2]) <= .15
+                and (self.recipe == "hover" or math.dist(pos[:2], self.goal[:2]) <= .15))
+
+    def decide(self, sample: RecipeInput):
+        """Single decision and recording path for position recipes, including loss of ownership."""
+        if self.terminal is None and (sample.mode != "OFFBOARD" or not sample.armed):
+            self.terminal = Decision("TAKEOVER", None, "control authority ended")
+        decision = self.terminal or self.step(
+            sample.t, sample.pos_ned, valid=sample.position_valid, visual=sample.visual,
+            reset_counter=sample.reset_counter, advance=sample.advance, source_ms=sample.position_source_ms)
+        inputs = dict(asdict(sample), home_ned=self.home, yaw=self.yaw, home_reset_counter=self.reset_counter)
+        self.recorded_steps += 1
+        return decision, dict(step=self.recorded_steps, t=sample.t, input=inputs, **asdict(decision))
+
+    def step(self, now, pos, *, valid=True, visual=None, reset_counter=0, advance=True, source_ms=None):
         if self.terminal is not None:
             return self.terminal
         if not math.isfinite(now) or now < self.last_time:
             raise ValueError("nonmonotonic time")
-        dt = min(.1, now - self.last_time)
+        if source_ms is not None and now - self.last_time > MAX_STEP_S + 1e-9:
+            self.hold.reset()
+        dt = min(MAX_STEP_S, now - self.last_time)
         self.last_time = now
         if not valid or reset_counter != self.reset_counter:
             return self.finish("position unavailable or frame reset")
-        if len(pos) != 3 or not all(math.isfinite(v) for v in pos):
+        if pos is None or len(pos) != 3 or not all(map(_number, pos)):
             return self.finish("invalid position")
         if now - self.started >= self.cfg["mission_timeout_s"]:
             return self.finish("mission timeout")
         if not advance:
-            self.hold.since = None
+            self.hold.reset()
             return Decision(self.phase, self.goal, "waiting for flight state")
         recipe = self.recipe
         seen = False
@@ -153,7 +265,7 @@ class MissionSteps:
                     and abs(error) <= math.radians(10))
         if self.phase in ("ACQUIRE", "MOVE_OUT", "HOLD_REMOTE") and recipe == "green_standoff":
             if not seen:
-                self.hold.since = None
+                self.hold.reset()
                 if self.lost_since is None:
                     self.lost_since = now
                 timeout = 10 if self.phase == "ACQUIRE" else 3
@@ -174,12 +286,9 @@ class MissionSteps:
             self.goal = self.move.advance(self.goal, target, dt)
             if math.dist(self.goal, target) < 1e-6 and math.dist(pos[:2], target[:2]) <= .15 and abs(pos[2]-target[2]) <= .15:
                 self.next_step(now)
-                self.hold.update(now, True)
+                self.hold.update(now, True, source_ms)
         elif self.phase.startswith("HOLD"):
-            arrived = math.dist(pos[:2], self.goal[:2]) <= .15 and abs(pos[2]-self.goal[2]) <= .15
-            if recipe == "hover":
-                arrived = abs(pos[2] - self.goal[2]) <= .15
-            if self.hold.update(now, arrived):
+            if self.hold.update(now, self.within_hold(pos), source_ms):
                 self.next_step(now)
         if self.phase == "LAND":
             return self.finish(self.failure or "step complete", success=self.failure is None)

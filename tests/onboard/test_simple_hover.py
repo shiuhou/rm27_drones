@@ -68,6 +68,48 @@ def test_takeover_stops_transmission():
     assert not f.link.mav.mock_calls
 
 
+def test_heartbeat_batch_cannot_hide_loss_of_authority():
+    f = flight()
+    climb(f)
+    f.link.mav.reset_mock()
+    msg = Mock(base_mode=M.MAV_MODE_FLAG_SAFETY_ARMED, autopilot=M.MAV_AUTOPILOT_PX4)
+    msg.get_srcSystem.return_value, msg.get_srcComponent.return_value = f.target
+    msg.get_type.return_value = "HEARTBEAT"
+    for mode in (3, 6):
+        msg.custom_mode = mode << 16
+        f.receive(msg, 1.4)
+    f.tick(1.4)
+    assert f.phase == "TAKEOVER"
+    assert not f.link.mav.mock_calls
+
+
+def test_landing_needs_fresh_confirmation_from_both_sources():
+    f = flight()
+    climb(f)
+    sample(f, 1.4, batt_v=6, landed=True)
+    assert f.phase == "LAND"
+    f.samples["armed"] = False, 1.6
+    f.tick(1.6)
+    assert f.phase == "LAND"
+    f.samples["landed"] = True, 1.7
+    f.tick(1.7)
+    assert f.phase == "DONE" and not f.mission_completed
+
+
+def test_position_duplicates_do_not_renew_age_and_reversal_invalidates():
+    f = flight()
+    msg = Mock(x=1., y=2., z=-.6, vz=0., time_boot_ms=1000)
+    msg.get_srcSystem.return_value, msg.get_srcComponent.return_value = f.target
+    msg.get_type.return_value = "LOCAL_POSITION_NED"
+    f.receive(msg, 1.)
+    f.receive(msg, 1.7)
+    assert f.get("pos_ned", 1.7) == (1., 2., -.6)
+    assert f.get("pos_ned", 1.8) is None
+    msg.time_boot_ms = 999
+    f.receive(msg, 1.9)
+    assert f.get("pos_ned", 1.9) is None and f.positions.error
+
+
 @pytest.mark.parametrize("execute, enabled", [(False, True), (True, False)])
 def test_dry_run_stops_transmission(execute, enabled):
     f = flight(execute, enabled)

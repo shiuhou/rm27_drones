@@ -1,9 +1,10 @@
+from dataclasses import asdict
 import json
 import math
 from pathlib import Path
 import pytest
 from onboard.python.mission_steps import MissionSteps, Observation
-from onboard.python.mission_replay import replay
+from onboard.python.mission_replay import replay, replay_trace
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,13 +23,15 @@ def test_closed_kinematic_decisions_replay_identically(recipe, tmp_path):
     runtime = MissionSteps(c, (0, 0, 0), 0, 0)
     pos = (0, 0, -.6)
     rows = []
+    expected = []
     for i in range(1800):
         now = i * .05
         visual = Observation("green_1", now, math.atan2(-pos[1], 2.2-pos[0]))
         rows.append(dict(t=now, home_ned=[0, 0, 0], pos_ned=pos, yaw=0,
                          reset_counter=0, position_valid=True, mode="OFFBOARD", armed=True,
-                         visual=vars(visual)))
+                         advance=True, visual=vars(visual)))
         decision = runtime.step(now, pos, visual=visual)
+        expected.append(dict(asdict(decision), step=i+1, t=now))
         if decision.land:
             break
         pos = tuple(a + .25*(b-a) for a,b in zip(pos, decision.goal))
@@ -37,6 +40,10 @@ def test_closed_kinematic_decisions_replay_identically(recipe, tmp_path):
         assert math.dist(pos[:2], (0, 0)) < .15
     results = [replay(c, rows, tmp_path / f"run{i}") for i in range(2)]
     assert all(r["passed"] for r in results)
+    assert replay(c, rows, tmp_path / "compare", expected=expected)["compared_decisions"] == len(rows)
+    expected[1]["phase"] = "WRONG"
+    with pytest.raises(ValueError, match="step 2 field phase"):
+        replay(c, rows, tmp_path / "mismatch", expected=expected)
     assert (tmp_path/"run0/trace.jsonl").read_bytes() == (tmp_path/"run1/trace.jsonl").read_bytes()
 
 
@@ -62,7 +69,7 @@ def test_takeover_and_incomplete_old_input(tmp_path):
     with pytest.raises(ValueError, match="cannot reconstruct"):
         replay(c, [dict(t=0)], tmp_path/"old")
     row = dict(t=0, pos_ned=[0,0,-.6], home_ned=[0,0,0], yaw=0,
-               position_valid=True, reset_counter=0, mode="POSCTL", armed=True)
+               position_valid=True, reset_counter=0, mode="POSCTL", armed=True, advance=True)
     result = replay(c, [row], tmp_path/"takeover")
     assert result["last_phase"] == "TAKEOVER"
     assert not result["passed"]
@@ -111,7 +118,7 @@ def test_live_lifecycle_uses_recipe_and_handles_frame_reset():
 
 
 @pytest.mark.parametrize("recipe", ["hover", "forward", "roundtrip", "green_standoff"])
-def test_all_recipes_through_real_mavlink_lifecycle(recipe):
+def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
     """Kinematic input through Hover.tick, including common LAND/disarm handling."""
     from tests.onboard.test_simple_hover import flight, sample
     from onboard.python.simple_hover import M
@@ -120,6 +127,7 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe):
     f.ground_flow = True
     pos = (0., 0., 0.)
     phases = set()
+    trace = []
     for i in range(1600):
         now = i * .05
         mode = "POSCTL" if f.phase in ("PREFLIGHT", "PRIME_OFFBOARD") else "OFFBOARD"
@@ -130,6 +138,7 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe):
                cs_opt_flow=True, xy_valid=True, xy_reset_counter=2,
                local_position_invalid=False, offboard_control_signal_lost=False,
                landed=not armed)
+        trace.append(json.loads(json.dumps(f.snapshot(now))))
         if f.recipe_runtime:
             phases.add(f.recipe_runtime.phase)
         if f.phase == "DONE":
@@ -148,6 +157,12 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe):
     land = [c for c in f.link.mav.command_long_send.call_args_list
             if c.args[2] == M.MAV_CMD_NAV_LAND]
     assert len(land) == 1
+    summary = replay_trace(f.cfg, trace, tmp_path/"host-trace")
+    assert summary["passed"] and summary["compared_decisions"] > 0
+    last = max(i for i, r in enumerate(trace) if r["recipe_record"] is not None)
+    trace[last]["recipe_record"] = None
+    with pytest.raises(ValueError, match="incomplete"):
+        replay_trace(f.cfg, trace, tmp_path/"missing-terminal-decision")
 
 
 def test_hold_requires_continuous_residence():
@@ -189,11 +204,33 @@ def test_route_admission_keeps_vertical_feedforward():
 def test_missing_visual_target_returns_but_is_not_success(tmp_path):
     c = config("green_standoff")
     rows = [dict(t=i*.05, pos_ned=[0,0,-.6], home_ned=[0,0,0], yaw=0,
-                 position_valid=True, reset_counter=0, mode="OFFBOARD", armed=True)
+                 position_valid=True, reset_counter=0, mode="OFFBOARD", armed=True, advance=True)
             for i in range(500)]
     result = replay(c, rows, tmp_path/"missing-target")
     assert result["last_phase"] == "LAND"
     assert not result["passed"]
+
+
+def test_replay_requires_continuous_explicit_decisions(tmp_path):
+    cfg = config("hover")
+    cfg["hover_s"] = 1.
+    sample = dict(t=0., pos_ned=[0, 0, -.6], home_ned=[0, 0, 0], yaw=0,
+                  position_valid=True, reset_counter=0, mode="OFFBOARD", armed=True, advance=True)
+    good = [dict(sample, t=i * .1) for i in range(11)]
+    assert replay(cfg, good, tmp_path/"ok")["passed"]
+    with pytest.raises(ValueError, match="after terminal"):
+        replay(cfg, good + [{}], tmp_path/"extra")
+    for name, edit in (("gap", {"t": 10.1}), ("duplicate", {"t": 0.}), ("reverse", {"t": -.1}),
+                       ("bool", {"armed": "false"}), ("valid", {"position_valid": "false"}),
+                       ("bad_time", {"t": float("nan")}), ("frame", {"visual": {
+                           "target_id": "green_1", "captured_s": 0., "bearing_rad": 0.}})):
+        with pytest.raises(ValueError, match="cannot reconstruct"):
+            replay(cfg, [sample, dict(good[1], **edit)], tmp_path/name)
+    with pytest.raises(ValueError, match="advance"):
+        replay(cfg, [{k: v for k, v in sample.items() if k != "advance"}], tmp_path/"missing")
+    assert not replay(cfg, [dict(r, advance=False) for r in good], tmp_path/"paused")["passed"]
+    good[5]["advance"] = False
+    assert not replay(cfg, good, tmp_path/"interrupted")["passed"]
 
 
 def test_failed_decision_is_terminal():
@@ -236,3 +273,185 @@ def test_failed_mission_landing_is_not_completion():
     f.recipe_runtime.step(.1, (0,0,-.6), valid=False)
     f.phase = "DONE"
     assert not f.mission_completed
+@pytest.mark.parametrize("counter", ["missing", "changed", "lost"])
+def test_return_recipe_never_arms_with_unknown_or_changed_home(counter):
+    from tests.onboard.test_simple_hover import flight, sample
+    from onboard.python.simple_hover import M
+    f = flight()
+    f.cfg.update(config("roundtrip"))
+    f.ground_flow = True
+    for t, mode in ((0, "POSCTL"), (1.15, "POSCTL"), (1.2, "OFFBOARD")):
+        f.fuse_advanced_at = t
+        value = None if counter == "missing" else 1
+        if t and counter != "missing":
+            value = 2 if counter == "changed" else None
+        sample(f, t, mode, False, landed=True, cs_opt_flow=True, xy_valid=True, xy_reset_counter=value,
+               local_position_invalid=False, offboard_control_signal_lost=False)
+    assert f.phase in ("PREFLIGHT", "ABORT")
+    assert all(c.args[2] != M.MAV_CMD_COMPONENT_ARM_DISARM for c in f.link.mav.command_long_send.call_args_list)
+
+
+def test_observation_file_requires_explicit_frame(tmp_path):
+    from onboard.python.simple_hover import read_observation
+    path = tmp_path / "observation.json"
+    record = dict(target_id="green_1", captured_s=1., bearing_rad=.2)
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="explicit"):
+        read_observation(path)
+    path.write_text(json.dumps(dict(record, frame="local_ned")))
+    assert read_observation(path).frame == "local_ned"
+
+
+@pytest.mark.parametrize("lag, recent", [(31_000_000, False), (10_000, True), (-1, False)])
+def test_flow_publication_does_not_refresh_old_fusion(lag, recent):
+    from types import SimpleNamespace
+    from tests.onboard.test_simple_hover import flight
+    from onboard.python.simple_hover import M
+    f = flight()
+    f.ground_flow = True
+    f.topics["time_last_fuse"] = "estimator_aid_src_optical_flow"
+    for n in (0, 1):
+        stamp = 32_000_000 + n * 1_000_000
+        data = (f"TOPIC: estimator_aid_src_optical_flow\n timestamp: {stamp} (0.001 seconds ago)\n"
+                f" time_last_fuse: {stamp-lag}\n").encode()
+        msg = SimpleNamespace(get_srcSystem=lambda: f.target[0], get_srcComponent=lambda: f.target[1],
+                              get_type=lambda: "SERIAL_CONTROL", data=data, count=len(data),
+                              device=M.SERIAL_CONTROL_DEV_SHELL, flags=M.SERIAL_CONTROL_FLAG_REPLY)
+        f.query_index, f.query_at, f.buffer = 3, n, b""
+        f.receive(msg, n+.02)
+    f.samples['cs_opt_flow'] = True, 1.
+    assert f.last_fuse == stamp - lag
+    assert f.snapshot(1.05)['flow_recent'] is recent
+@pytest.mark.parametrize("interrupt", [False, True, "frozen", "missing", "wrong_sender", "disarmed",
+                                       "lost_then_resumed", "old_landed"])
+def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monkeypatch, interrupt):
+    """Use a fake clock, fake transport and scripted estimates only."""
+    import sys
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+    from onboard.python import mission_sitl as sih
+
+    output = tmp_path / "workflow"
+    profile = ROOT / "configs/rk3576/ground_flow_hover.json"
+    cfg = json.loads(profile.read_text())
+    link = MagicMock()
+    clock = [0.]
+    constants = sih.mavutil.mavlink
+
+    def packet(**kwargs):
+        return SimpleNamespace(get_srcSystem=lambda: 1, get_srcComponent=lambda: 1, **kwargs)
+
+    def messages():
+        for i in range(400):
+            flying = i >= 45 and link.mav.command_long_send.call_args_list[-1].args[2] != constants.MAV_CMD_NAV_LAND
+            if interrupt == "disarmed" and i >= 50:
+                flying = False
+            offboard = flying and not (interrupt is True and i >= 50)
+            if interrupt == "lost_then_resumed" and i == 50:
+                yield packet(get_type=lambda: "HEARTBEAT", autopilot=constants.MAV_AUTOPILOT_PX4,
+                             base_mode=constants.MAV_MODE_FLAG_SAFETY_ARMED, custom_mode=0)
+            yield packet(get_type=lambda: "HEARTBEAT", autopilot=constants.MAV_AUTOPILOT_PX4,
+                                  base_mode=constants.MAV_MODE_FLAG_SAFETY_ARMED if flying else 0,
+                                  custom_mode=6 << 16 if offboard else 0)
+            sample = packet(get_type=lambda: "LOCAL_POSITION_NED", x=0., y=0.,
+                            time_boot_ms=i*50, z=-cfg["target_height_m"] if flying else 0.)
+            if i >= 50:
+                if interrupt == "frozen":
+                    sample.time_boot_ms = 49*50
+                elif interrupt == "missing":
+                    del sample.time_boot_ms
+                elif interrupt == "wrong_sender":
+                    sample.get_srcSystem = lambda: 2
+                elif interrupt is False and i == 50:
+                    # A poll can repeat the previous position. It is not another decision.
+                    sample.time_boot_ms = 49*50
+            yield sample
+            if interrupt != "old_landed" or i < 45 or flying:
+                airborne = flying and interrupt != "old_landed"
+                yield packet(get_type=lambda: "EXTENDED_SYS_STATE",
+                             landed_state=constants.MAV_LANDED_STATE_IN_AIR if airborne
+                             else constants.MAV_LANDED_STATE_ON_GROUND)
+            yield None
+
+    link.recv_match.side_effect = messages()
+    monkeypatch.setattr(sih, "time", SimpleNamespace(monotonic=lambda: clock[0],
+                        sleep=lambda dt: clock.__setitem__(0, clock[0] + dt)))
+    monkeypatch.setattr(sih.mavutil, "mavlink_connection", lambda *a, **kw: link)
+    monkeypatch.setattr(sih.mavutil, "mode_string_v10", lambda hb: "OFFBOARD" if hb.custom_mode else "OTHER")
+    monkeypatch.setattr(sys, "argv", ["check", "--config", str(profile), "--output", str(output)])
+    assert sih.main() == int(bool(interrupt))
+    summary = json.loads((output / "summary.json").read_text())
+    assert summary["workflow_passed"] is (not interrupt)
+    assert summary["independent_physical_assessment"] == "NOT_RUN"
+    rows = list(map(json.loads, (output / "trace.jsonl").read_text().splitlines()))
+    if interrupt == "old_landed":
+        assert summary["reason"] == "stale SIH telemetry"
+        assert not any(row["terminal"] for row in rows)
+        return
+    if interrupt in ("frozen", "wrong_sender", "missing"):
+        assert "telemetry" in summary["reason"] or "position" in summary["reason"]
+        assert not any(row["terminal"] for row in rows)
+        assert all(row["recipe_record"] is None for row in rows[50:])
+        with pytest.raises(ValueError, match="incomplete"):
+            replay_trace(cfg, rows, tmp_path / "replay")
+        return
+    assert rows[-1]["terminal"] and rows[-1]["landed"] and not rows[-1]["armed"]
+    assert not any(row["terminal"] for row in rows[:-1])
+    if interrupt:
+        with pytest.raises(ValueError, match="incomplete"):
+            replay_trace(cfg, rows, tmp_path / "replay")
+    else:
+        replayed = replay_trace(cfg, rows, tmp_path / "replay")
+        assert replayed["passed"] and replayed["compared_decisions"] > 1
+        sample = next(r for r in rows if r["recipe_record"])
+        for key, value in (("pos_ned", [2., 0., 0.]), ("t", 12.)):
+            old = sample[key]
+            sample[key] = value
+            with pytest.raises(ValueError, match="SIH"):
+                replay_trace(cfg, rows, tmp_path / ("changed-" + key))
+            sample[key] = old
+        held, = [r for r in rows if r["held_position_sample"]]
+        assert held["recipe_record"] is None
+        held["position_time_boot_ms"] += 1
+        with pytest.raises(ValueError, match="held SIH sample"):
+            replay_trace(cfg, rows, tmp_path / "tampered")
+
+
+def test_sih_hover_uses_source_elapsed_time_not_host_polling_time():
+    from types import SimpleNamespace
+    from onboard.python.mission_sitl import SihRecipe
+
+    cfg = dict(config("hover"), hover_s=1.)
+    feed = SimpleNamespace(position_ms=1000, pos=(0., 0., -.6), armed=True, hold_interrupted=False)
+    recipe = SihRecipe(cfg, (0., 0., 0.), feed)
+    for i in range(21):
+        feed.position_ms = 1000 + 10*i
+        decision, row = recipe.sample(i*.05, feed)
+    assert row["t"] == 1.2 and not decision.success
+    feed.position_ms += 101
+    with pytest.raises(ValueError, match="discontinuous"):
+        recipe.sample(1.05, feed)
+
+
+def test_onboard_replay_requires_source_residence_and_matching_receipts(tmp_path):
+    from onboard.python.mission_steps import RecipeInput
+
+    cfg = dict(config("hover"), hover_s=3.)
+    steps = MissionSteps(cfg, (0, 0, 0), 0., 0.)
+    rows = []
+    for i in range(121):
+        # Three host seconds for 60 ms of source time, then 3 s of fresh samples.
+        stamp = 1000 + min(i, 60) + 50 * max(i - 60, 0)
+        sample = RecipeInput(i * .05, steps.goal, "OFFBOARD", True, True, 0, True,
+                             position_source_ms=stamp)
+        decision, record = steps.decide(sample)
+        rows.append(dict(asdict(sample), recipe_record=record))
+        if i == 60:
+            assert not decision.success
+        if decision.land:
+            break
+    assert decision.success and stamp >= 4000
+    assert replay_trace(cfg, rows, tmp_path / "fresh")["passed"]
+    rows[3]["position_source_ms"] += 1
+    with pytest.raises(ValueError, match="source mismatch"):
+        replay_trace(cfg, rows, tmp_path / "tampered")
