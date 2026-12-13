@@ -1,5 +1,15 @@
 # Legacy and source-only components
 
+## Historical experiments and retained compatibility paths
+
+| ID | Disposition | Scope and reason |
+|---|---|---|
+| H01 | Archived in place | [RMUC2026 archive](archive/rmuc2026/README.md) covers the 180 g experiments, settings, SHA-256 inventory and verification. Source snapshots and the onboard transport test rely on original paths. |
+| H02 | Historical entry points | S0 and staging-route instructions are in the [historical guide](archive/rmuc2026/guide.md). Keep `batch_micro_flight.py` for `tests/test_batch_micro_flight.py` and `analyze_route.py` for recorded routes including compressed logs. Sim owns the shared implementations. |
+| H03 | Historical visualization | [Concept mission](CONCEPT_MISSION.md) uses `rm27/experiments/concept_mission.py` and the local `artifacts/dart-interception-aligned-20261009-v1/model.mjb`. Its kinematic animation provides no flight evidence. Keep the script and its source asset together by reference. |
+| H04 | Existing archives | [M600 SITL scripts](../rm27/experiments/legacy_sitl/README.md) and [M0–M4](../rm27/simulation/legacy/README.md) have separate origins. The latter is an independent Git checkout. Neither belongs in the RMUC2026 source snapshot. |
+| H05 | Keep available | The [Gazebo truth adapter](../rm27/perception/gazebo/README.md) is imported by `tests/test_visual_guidance.py` and included by `deploy/prepare_vision_review.py`. The [contact probe](CALIBRATION_WORKFLOW.md) still has a calibration workflow and `tests/test_contact_metrics.py` coverage. |
+
 ## Historical M3C / MaixCAM2 / AXMODEL material — 2026-11-23
 
 The user classifies this platform material as historical. Retain source,

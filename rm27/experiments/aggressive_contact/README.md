@@ -1,6 +1,8 @@
 # RM27 aggressive contact and recovery laboratory
 
-This executable research slice uses the current root 180 g rotor-level MuJoCo
+**[RMUC2026 archive](../../../docs/archive/rmuc2026/README.md)** · The 180 g experiments are frozen for reproduction. Original imports, configuration paths and regression tests remain in place.
+
+This executable research slice uses the historical root 180 g rotor-level MuJoCo
 vehicle generator, a continuous trajectory, geometric feedback, a physical
 bottom bumper, a bounded inclined armor patch, forbidden rim collision, and
 event-triggered separation/recovery. It is independent of the frozen G1 and
@@ -33,7 +35,7 @@ overlay; retain the parent campaign directory when moving trial evidence.
 
 The [v2 report](../../../docs/AGGRESSIVE_CONTACT_V2_REPORT.md) extends the same
 plant/controller into the existing full RMUC field. One vehicle starts airborne
-above the actual dock, flies continuously to the current blue-base armor,
+above the actual dock, flies continuously to the historical blue-base armor,
 contacts with the bottom bumper, separates, recovers, and returns near the dock.
 The nominal mission takes 32 simulated seconds. It does not take off, land or
 disarm. All state feedback remains MuJoCo truth; no SITL/hardware claim follows.

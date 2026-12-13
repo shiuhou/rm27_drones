@@ -53,6 +53,7 @@ upstream or use its board measurements as current qualification.
 | `rm27/autopilot/baselines/` | Frozen G1 ArduPilot–MuJoCo baseline and its historical evidence | RM27 autopilot | Yes, Git submodule | Keep pinned; do not mix with the current vehicle model |
 | `rm27/simulation/field/` | Pinned upstream battlefield model used by `configs/scene.json` | RM27 simulation | Yes, Git submodule | Move only with scene and asset path updates |
 | `rm27/simulation/legacy/` | Source-only M0–M4 simulator and older controller experiments | Historical/reference owner | Yes, Git submodule | Keep isolated from current simulation interfaces |
+| [RMUC2026 archive](archive/rmuc2026/README.md) | Frozen 180 g experiments, settings, historical commands and regression references | RM27 root | Uses Sim and the 2026 field | Keep `rm27/experiments/aggressive_contact/` in place for imports and evidence |
 | `rm27/experiments/legacy_sitl/` | Historical direct pymavlink mission scripts moved from the M600 lab | RM27 experiments | No | Yes, as an archive; do not use as current mission entry |
 | `data/` | Local references, read-only flight logs and patches grouped by type | RM27 root | No | Keep grouped by type; preserve originals and hashes |
 | `artifacts/` | Ignored generated models, renders, trajectories and reports; currently contains many experiment output directories | RM27 root | No | Do not delete or bulk-move; classify outputs first |
