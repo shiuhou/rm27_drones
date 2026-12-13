@@ -19,6 +19,14 @@ from rm27.integration.drone import add as add_drone
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_CONFIG = ROOT / "configs/aggressive_contact.json"
+LEGACY_TARGET = ROOT / "components/rm27_sim/configs/base_target_rmuc2026.json"
+
+
+def legacy_target(cfg=None):
+    """Pin this experiment to the same Sim asset for composition, lamp and evidence."""
+    if cfg is not None and (ROOT / cfg["target_config"]).resolve() != LEGACY_TARGET.resolve():
+        raise ValueError("Legacy arena requires the RMUC2026 target")
+    return json.loads(LEGACY_TARGET.read_text())
 
 
 def unit(v):
@@ -70,17 +78,8 @@ def normal_alignment(source_normal, target_normal):
 
 
 def marker_center(target):
-    """Return the configured guidance-lamp center for a target pose.
-
-    The lamp is a geometric aid for the flight-control visibility objective. Its
-    local offset is taken from ``base_target.json`` and carried with the armor
-    frame when a scenario perturbs the target pose. This is not a vision
-    measurement or a claim that the lamp pose is hardware-calibrated.
-    """
-    base = json.loads((ROOT / "configs/base_target.json").read_text())
-    base_pose = dict(center_m=base["armor_surface_center_m"],
-                     normal=base["armor_normal"],
-                     in_plane_rotation_deg=base.get("in_plane_rotation_deg", 0.))
+    """Carry only the legacy asset's normal-induced lamp offset into the test pose."""
+    base = legacy_target()
     base_offset = (np.asarray(base["marker_center_m"], float)
                    - np.asarray(base["armor_surface_center_m"], float))
     alignment = normal_alignment(base["armor_normal"], target["normal"])
@@ -94,6 +93,7 @@ def load_config(path=DEFAULT_CONFIG):
         raise ValueError("Control period must be an integer multiple of positive physics dt")
     if cfg["horizon_s"] <= 0 or cfg["contact"]["radius_m"] <= 0:
         raise ValueError("Invalid horizon/contact radius")
+    legacy_target(cfg)
     unit(cfg["target"]["normal"])
     return cfg
 

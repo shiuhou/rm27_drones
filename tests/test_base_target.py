@@ -8,11 +8,24 @@ from rm27.integration.base_target import add
 
 
 def test_patch_contact_and_marker_noncollision():
-    cfg=json.loads(Path('configs/base_target.json').read_text())
+    _check_patch("components/rm27_sim/configs/base_target_rmuc2026.json", .0275)
+
+
+def test_current_patch_proxy_contact_and_marker_noncollision():
+    _check_patch("configs/base_target.json", .0285)
+
+
+def _check_patch(asset, radius):
+    cfg=json.loads(Path(asset).read_text())
     root=ET.fromstring('<mujoco><option timestep=".002" gravity="0 0 0" integrator="RK4"/><worldbody/></mujoco>')
     p,n=add(root,cfg)
     assert cfg['friendly_team'] == 'red' and cfg['target_team'] == 'blue'
-    assert p[0] < 0 and n[0] > 0
+    if asset == "configs/base_target.json":
+        assert p[0] > 0 and n[0] < 0
+        np.testing.assert_allclose(p, [11.4561, 0., 1.079], atol=1e-12, rtol=0)
+    else:
+        assert p[0] < 0 and n[0] > 0
+        np.testing.assert_allclose(p, [-11.468, .02, 1.0758], atol=1e-12, rtol=0)
     body=ET.SubElement(root.find('worldbody'),'body',pos=' '.join(map(str,p+n*.05)))
     ET.SubElement(body,'freejoint')
     ET.SubElement(body,'geom',name='probe',type='sphere',size='.01',mass='.18')
@@ -29,7 +42,7 @@ def test_patch_contact_and_marker_noncollision():
     assert np.dot(d.qpos[:3]-p,n)>0
     assert m.geom_contype[m.geom('rm27_base_marker').id]==0
     assert m.geom_conaffinity[m.geom('rm27_base_marker').id]==0
-    assert m.geom_size[m.geom('rm27_base_marker').id, 0] == pytest.approx(.0275)
+    assert m.geom_size[m.geom('rm27_base_marker').id, 0] == pytest.approx(radius)
     mujoco.mj_forward(m,d)
     np.testing.assert_allclose(d.site_xpos[m.site('rm27_base_armor_center').id],p)
     np.testing.assert_allclose(d.site_xmat[m.site('rm27_base_armor_center').id].reshape(3,3)[:,2],n,atol=1e-12)

@@ -135,7 +135,7 @@ network operation. A fresh environment can install that requirements file.
   estimate, rail/arm collision, motor layout, thrust bounds, yaw torque and
   first-order motor lag. It adds one spherical bottom bumper. It does not
   replace MuJoCo with a point-mass approximation.
-- The target is the current `configs/base_target.json` patch, translated into
+- The historical RMUC2026 experiment uses Sim’s `configs/base_target_rmuc2026.json` patch, translated into
   local coordinates: 90 × 55 mm, normal approximately `(0.4617, 0, 0.887)`.
   V1's in-plane axes differ from the arena; use the explicit v2 orientation above.
   The extra rim is an assumed forbidden contact surface. No claim about the

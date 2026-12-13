@@ -17,17 +17,21 @@ from rm27.integration.drone import add as add_drone
 from .control import Septic, Skill
 from .evidence import snapshot, write_json
 from .experiment import run_episode
-from .model import ROOT, TargetState, scenario, truth_estimate, unit, target_frame
+from .model import ROOT, TargetState, legacy_target, scenario, truth_estimate, unit, target_frame
 
 
 def compose(cfg, scene_kind, output):
     """Only rewrite an output copy; hash all original assets before loading."""
     settings = json.loads((ROOT/"configs/contact_arena.json").read_text())
+    target_cfg = legacy_target(cfg)
     src = settings["sources"][scene_kind]
     source = ROOT/src["path"]
     if hashlib.sha256(source.read_bytes()).hexdigest() != src["sha256"]:
         raise ValueError("Arena source changed: audit geometry before updating its hash")
-    field = ROOT/"rm27/simulation/field/rmuc2026_battlefield_mjcf"
+    field_model = ROOT / target_cfg["field_path"]
+    if hashlib.sha256(field_model.read_bytes()).hexdigest() != target_cfg["field_sha256"]:
+        raise ValueError("Legacy target and field model disagree")
+    field = field_model.parent
     if subprocess.check_output(["git", "-C", str(field), "rev-parse", "HEAD"], text=True).strip() != settings["field_commit"]:
         raise ValueError("Field revision differs from reviewed composition")
     root = ET.parse(source).getroot()
@@ -60,7 +64,6 @@ def compose(cfg, scene_kind, output):
             world.remove(body)
     for act in root.findall("actuator"):
         root.remove(act)
-    target_cfg = json.loads((ROOT/"configs/base_target.json").read_text())
     add_target(root, target_cfg)
     target_body = world.find("body[@name='rm27_base_frame']")
     armor = target_body.find("geom[@name='rm27_base_armor']")

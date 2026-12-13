@@ -102,3 +102,10 @@ def test_full_arena_composition_preserves_field_and_one_active_vehicle(tmp_path)
     assert slot[0] > 0 and cfg['target']['center_m'][0] < 0
     assert cfg['target']['in_plane_rotation_deg'] == 90
     np.testing.assert_allclose(d.site_xpos[m.site('slot_1').id], slot)
+
+
+def test_historical_arena_rejects_current_field_target(tmp_path):
+    cfg = load_config()
+    cfg["target_config"] = "configs/base_target.json"
+    with pytest.raises(ValueError, match="RMUC2026"):
+        compose(cfg, "full", tmp_path)
