@@ -27,7 +27,7 @@ python3 onboard/python/simple_hover.py run --help
 | 操作 | 現有介面與效果 |
 |---|---|
 | 校驗部署 | 板端啟動器支援 `--verify`，檢查部署檔案與 Python 依賴。啟動器無參數會進入實飛流程。 |
-| 基本狀態 | `simple_hover.py check --config <設定> --seconds 5`；讀取 MAVLink，結束時印出快照。`preflight: true` 是基本條件，執行時另查水平位置與近期光流融合。 |
+| 基本狀態 | `simple_hover.py check --config <設定> --seconds 5`；只收 MAVLink，結束時印出快照。`telemetry_ready` 表示基本遙測判定。完整准入未評估時 `preflight` 為 null。 |
 | 即時光流 | 在有該腳本及 pymavlink 的板端目錄執行下方指令。每秒一列 JSON；會向 PX4 查詢 uORB，只在未解鎖時做靜態觀測。 |
 | 乾跑 | `simple_hover.py run --config <設定> --output <新目錄>`；收集遙測、輸出 trace 與摘要。 |
 | 任務執行 | 同一 run 介面加 `--execute` 且執行設定啟用才會送控制。每次使用獨立輸出目錄。 |
@@ -56,9 +56,11 @@ cp deploy/rk3576/mission onboard/python/{simple_hover,mission_steps,mission_repl
 |---|---|
 | verify | 核對清單及依賴，顯示任務和版本，不開串口 |
 | status | 25 秒即時監看；收到未解鎖心跳時才發送 uORB 讀取查詢。每秒顯示讀數、樣本年齡、准入等待原因與該組原因的持續時間。結束時按完整地面准入回傳退出碼 |
-| check | 被動接收 5 秒並輸出基本快照 |
-| dry-run | 建立架次目錄、設定與版本清單，記錄被動遙測 |
+| check | 被動接收 5 秒並輸出基本快照，退出碼 0 表示基本遙測通過 |
+| dry-run | 建立架次目錄、設定與版本清單，記錄被動遙測，退出碼同 check |
 | run --execute | 明確選擇實飛。任務自身顯示每秒摘要，模式與階段改變時立即顯示；同一串口只由該任務持有 |
+
+被動 `check`、乾跑和舊入口 `hover_check.py` 共用遙測與時效檢查。`preflight_status=NOT_EVALUATED` 表示未做完整准入，`preflight_blockers` 列出當前缺項。舊入口需與 `simple_hover.py`、`mission_steps.py` 放在一起。完整地面准入請看 `status`。執行摘要保留最初的判定和 `admitted_at_s`，以本次任務起始為零。明確要求執行但設定停用時會在開串口前退出，退出碼 2。
 
 歷史板端 start-hover / start-forward 使用舊介面。此共用入口須由新部署包提供。終端與 trace 共用任務程序，不需要另一個 UART 讀取者。
 
@@ -85,9 +87,21 @@ python3 -m onboard.python.mission_replay --config configs/rk3576/roundtrip.json 
 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 /home/shiuhou/venvs/mujoco/bin/python -m pytest tests/onboard/test_mission_steps.py tests/onboard/test_simple_hover.py -q
 ```
 
-回放每列要求 t、pos_ned、home_ned、yaw、position_valid、reset_counter、mode、armed，可帶 visual 觀測。此回放驗證位置步驟的輸出，從已起飛的狀態開始；LAND 表示發出降落決策，落地上鎖由連線 runtime 確認。歷史 trace 缺少這些欄位時回報缺項。測試中的位置響應是簡化運動學，SITL 結果另行記錄。
+回放每列要求 t、pos_ned、home_ned、yaw、position_valid、reset_counter、mode、armed、advance。最後兩項及 position_valid 必須為布林值。可帶 visual 觀測，須明列 frame。時間嚴格遞增，離線決策證據最大間隔 100 ms，home 和參考 yaw 固定。歷史 trace 缺欄會拒收。從已起飛狀態開始，LAND 表示發出降落決策，落地上鎖由連線 runtime 確認。測試中的位置響應是簡化運動學，SITL 結果另行記錄。
+
+同趟紀錄含連續的 `recipe_record` 時，可用下列命令核對每一刻的步號、時間、階段、目標、原因與終止判斷。保留配方啟動時的 home_reset_counter。四個位置配方都要求有效的起點計數，持續讀取最新世代。已知起點後若計數失效，可用明確的 `reset_counter=null` 和 `position_valid=false` 回放失敗決策。
+
+`--recorded-trace` 在決策區段要求 `trace_format` 為 `onboard-v1` 或 `sih-v1`，核對位置來源、時間、模式及解鎖狀態。機載資料的外層相對秒和內層單調秒須保持固定差值，`xy_reset_counter` 也須與決策一致。來源缺失或混用時拒收。舊檔可對具備上述輸入的資料使用一般決策回放，此時 `receipt_check=NOT_EVALUATED`。回放的 `passed` 只表示配方決策成功且通過所選核對，降落、傳輸及獨立物理結果另核。
+
+機載紀錄中的 `position_source_ms` 是位置樣本的 PX4 開機毫秒，與主機決策時間分開。重複位置樣本不能延長資料有效期。來源時間或決策時間間隔超過 100 ms 時，有來源的保持計時重新開始。SIH 的 `position_time_boot_ms` 在新樣本到達時推進配方，`held_position_sample` 只記錄重讀。缺來源時間的歷史回放無法確認雙時鐘保持。實作見 [mission_steps.py](python/mission_steps.py) 和 [mission_replay.py](python/mission_replay.py)。
+
+```bash
+python3 -m onboard.python.mission_replay --recorded-trace --config "$run/config.json" --input "$run/trace.jsonl" --output artifacts/decision-check-new
+```
 
 ### PX4 SIH 驗證入口
+
+SIH 的 `passed` 和 `workflow_passed` 只反映估測與流程。新紀錄預設 `independent_physical_assessment=NOT_RUN`。對保存 manifest 的往返診斷包，在主倉執行 `python3 -m rm27.experiments.sih_review "$bundle"` 離線核對起點保持必要條件。退出 1 表示必要條件失敗，2 表示資料不足，0 也不授予完整任務通過。重算歷史三趟均不足 3 秒，未達實機前驗收。
 
 使用已建置的 PX4 SITL 和 SIH quadx，工作目錄放獨立 artifacts 子目錄。測試腳本固定使用 127.0.0.1:14540，產生同一份 mission_steps 決策並透過 MAVLink 送入 PX4。
 
@@ -119,7 +133,7 @@ python3 -m onboard.python.mission_sitl --config configs/rk3576/green_standoff.js
 
 ### 重審後的結果語意與設定清理
 
-`DONE` 表示降落已確認，不單獨代表任務成功；summary 的 `mission_completed` 才表示路線正常完成且已落地上鎖。
+`DONE` 與 `landed_disarmed` 表示已收到請求後的新落地及上鎖回報。只有配方成功（`recipe_completed`）、`land_ack` 為接受、未觀察到降落期間控制權轉移（`landing_interrupted=false`）且已確認落地上鎖時，`mission_completed` 才為真。拒絕、未收到 ACK 或僅收到進行中回覆，都不能認定自動降落成功。
 找不到視覺目標而返航、超時或失效降落會保留原因，執行退出碼為非零；決策回放同樣不把應變返航當成功。
 核心的降落終態固定，後續樣本不會重新開始動作。正常轉換皆讀 ROUTES；視覺失鎖返航為明示的異常轉換。
 

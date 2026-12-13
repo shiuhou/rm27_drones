@@ -33,7 +33,7 @@ def _recorded_input(row, index, runtime):
         raise ValueError(f"input row {index} {exc}; cannot reconstruct") from exc
 
 
-def replay(config, rows, output, *, expected=None):
+def replay(config, rows, output, *, expected=None, receipt_format=None):
     """Optionally compare each output to a separately recorded decision trace."""
     validate(config)
     decisions = iter(expected) if expected is not None else None
@@ -76,6 +76,7 @@ def replay(config, rows, output, *, expected=None):
     if decisions is not None and (not terminal or any(True for _ in decisions)):
         raise ValueError("incomplete or trailing expected decision trace")
     summary = {"verification": "recorded-input decision replay", "rows": count,
+               "receipt_check": receipt_format or "NOT_EVALUATED",
                "passed": bool(terminal and record.get("success", False)),
                "reason": record.get("reason"),
                "last_phase": previous, "hardware_execution": False,
@@ -95,26 +96,29 @@ class _TracePositions:
         self.config = config
         self.positions = PositionStream()
         self.last_sample_at = self.last_poll = None
-        self.kind = None
+        self.kind = self.clock_offset = None
 
     def check(self, row, record):
-        held = row.get("held_position_sample") is True
-        sih = "position_time_boot_ms" in row or held
-        onboard = row.get("position_source_ms") is not None
-        kind = "SIH" if sih else "onboard" if onboard else "legacy"
-        if (sih and onboard) or self.kind not in (None, kind):
-            raise ValueError("changed position time source")
+        kind = row.get("trace_format")
+        if kind not in ("onboard-v1", "sih-v1") or self.kind not in (None, kind):
+            raise ValueError("missing, unsupported or changed trace format")
         self.kind = kind
-        if kind == "legacy":
-            return
+        held = row.get("held_position_sample") is True
+        sih = kind == "sih-v1"
         if sih:
+            if "position_source_ms" in row:
+                raise ValueError("mixed SIH and onboard sources")
             self._check_sih(row, record, held)
-        elif row.get("position_source_error") or row["position_source_ms"] != record["input"].get("position_source_ms"):
-            raise ValueError("onboard position source mismatch")
+        else:
+            if held or "position_time_boot_ms" in row:
+                raise ValueError("mixed SIH and onboard sources")
+            self._check_onboard(row, record)
         if held:
             return
+        kind = "SIH" if sih else "onboard"
         inputs = record["input"]
-        if any(inputs.get(k) != row.get(k) for k in ("pos_ned", "armed", "mode")):
+        if (row.get("armed") is not True or row.get("mode") != "OFFBOARD"
+                or any(inputs.get(k) != row.get(k) for k in ("pos_ned", "armed", "mode"))):
             raise ValueError(f"{kind} source and decision disagree")
         stamp = row["position_time_boot_ms"] if sih else row["position_source_ms"]
         position = row.get("pos_ned")
@@ -123,6 +127,30 @@ class _TracePositions:
         fresh = self.positions.accept(stamp, position)
         if self.positions.error or (sih and not fresh):
             raise ValueError(f"{kind} invalid position timeline")
+
+    def _check_onboard(self, row, record):
+        stamp = row.get("position_source_ms")
+        inputs = record["input"]
+        counter = row.get("xy_reset_counter")
+        if (type(stamp) is not int or row.get("position_source_error", True) is not None
+                or "home_reset_counter" not in inputs
+                or stamp != inputs.get("position_source_ms")
+                or "xy_reset_counter" not in row or counter != inputs.get("reset_counter")
+                or counter is not None and type(counter) is not int):
+            raise ValueError("onboard position source mismatch")
+        # Outer receipt time is relative to launch. Decisions use the same monotonic
+        # clock with a fixed offset, including when replayed on another machine.
+        poll, decision = row.get("t"), inputs.get("t")
+        if (any(type(t) not in (int, float) or not math.isfinite(t) or t < 0 for t in (poll, decision))
+                or self.last_poll is not None and poll <= self.last_poll):
+            raise ValueError("invalid onboard receipt timeline")
+        if self.clock_offset is None:
+            self.clock_offset = decision - poll
+            if self.clock_offset < 0:
+                raise ValueError("invalid onboard clock offset")
+        if not math.isclose(decision - poll, self.clock_offset, rel_tol=0., abs_tol=1e-6):
+            raise ValueError("onboard receipt and decision clocks disagree")
+        self.last_poll = poll
 
     def _check_sih(self, row, record, held):
         poll = row.get("t")
@@ -152,6 +180,8 @@ def replay_trace(config, rows, output):
     ended = False
     positions = _TracePositions(config)
     for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("expected trace row object")
         record = row.get("recipe_record")
         if row.get("held_position_sample") is True:
             if ended:
@@ -167,7 +197,7 @@ def replay_trace(config, rows, output):
         decisions.append(record)
     if not decisions:
         raise ValueError("missing recipe decision records")
-    return replay(config, (r["input"] for r in decisions), output, expected=decisions)
+    return replay(config, (r["input"] for r in decisions), output, expected=decisions, receipt_format=positions.kind)
 
 
 def main():

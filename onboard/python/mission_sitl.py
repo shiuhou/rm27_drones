@@ -6,8 +6,10 @@ from pathlib import Path
 import time
 from pymavlink import mavutil
 try:
+    from .simple_hover import LandingEvidence
     from .mission_steps import MAX_STEP_S, MissionSteps, Observation, PositionStream, RecipeInput, recipe_name, validate
 except ImportError:
+    from simple_hover import LandingEvidence
     from mission_steps import MAX_STEP_S, MissionSteps, Observation, PositionStream, RecipeInput, recipe_name, validate
 
 
@@ -17,6 +19,7 @@ class SihTelemetry:
     def __init__(self, cfg):
         self.sender = (cfg["system_id"], cfg["component_id"])
         self.hb = None
+        self.landing = None
         self.positions = PositionStream()
         self.armed = self.landed = False
         self.received = {}
@@ -42,8 +45,12 @@ class SihTelemetry:
         if kind == "HEARTBEAT" and msg.autopilot == m.MAV_AUTOPILOT_PX4:
             self.hb = msg
             self.armed = bool(msg.base_mode & m.MAV_MODE_FLAG_SAFETY_ARMED)
+            if self.landing:
+                self.landing.observe(mavutil.mode_string_v10(msg), self.armed)
             if in_control and not (self.armed and self.offboard):
                 self.lost_control = True
+        elif kind == "COMMAND_ACK" and self.landing:
+            self.landing.acknowledge(msg)
         elif kind == "LOCAL_POSITION_NED":
             if not self.positions.accept(getattr(msg, "time_boot_ms", None), (msg.x, msg.y, msg.z)):
                 return
@@ -66,10 +73,12 @@ class SihTelemetry:
                 all(self.received[key] > requested_at for key in ("EXTENDED_SYS_STATE", "HEARTBEAT")))
 
     def receipt(self, now, phase, steps, goal, record, terminal):
-        return dict(t=now, phase=phase, mode=mavutil.mode_string_v10(self.hb),
+        return dict(trace_format="sih-v1", t=now, phase=phase, mode=mavutil.mode_string_v10(self.hb),
                     subphase=steps.phase if steps else None, pos_ned=self.pos, target_ned=goal,
                     armed=self.armed, landed=self.landed, position_time_boot_ms=self.position_ms,
                     source=self.sender, held_position_sample=phase == "RECIPE" and record is None,
+                    land_ack=self.landing.ack if self.landing else None,
+                    landing_interrupted=bool(self.landing and self.landing.interrupted),
                     terminal=terminal, recipe_record=record)
 
 
@@ -188,8 +197,11 @@ def main():
                     if land_requested is None:
                         _request_land(link)
                         land_requested = now
+                        feed.landing = LandingEvidence(0)
                     if feed.landed_after(land_requested):
-                        result["passed"] = not failed
+                        if feed.landing.error:
+                            result.setdefault("reason", feed.landing.error)
+                        result["passed"] = not failed and feed.landing.error is None
                         terminal = True
                 else:
                     link.mav.set_position_target_local_ned_send(int(now*1000),1,1,M.MAV_FRAME_LOCAL_NED,

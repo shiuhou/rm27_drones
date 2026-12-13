@@ -23,6 +23,38 @@ def read_observation(path):
     return Observation.from_record(fields)
 
 
+class LandingEvidence:
+    """Track one NAV_LAND request. Physical touchdown is checked separately."""
+
+    def __init__(self, component):
+        self.component = component
+        self.ack = None
+        self.interrupted = False
+
+    def observe(self, mode, armed):
+        if armed and mode not in ("OFFBOARD", "LAND", "AUTO LAND"):
+            self.interrupted = True
+
+    def acknowledge(self, msg):
+        if (msg.command != M.MAV_CMD_NAV_LAND or getattr(msg, "target_system", 0) not in (0, 245)
+                or getattr(msg, "target_component", 0) not in (0, self.component)):
+            return
+        # A rejection is final, even if another ACK arrives in the same batch.
+        if self.ack in (None, M.MAV_RESULT_IN_PROGRESS) or (
+                self.ack == M.MAV_RESULT_ACCEPTED and msg.result != M.MAV_RESULT_IN_PROGRESS):
+            self.ack = int(msg.result)
+
+    @property
+    def error(self):
+        if self.interrupted:
+            return "control changed during landing"
+        if self.ack in (None, M.MAV_RESULT_IN_PROGRESS):
+            return "landing command unconfirmed"
+        if self.ack != M.MAV_RESULT_ACCEPTED:
+            return f"landing rejected (MAV_RESULT {self.ack})"
+        return None
+
+
 class Hover:
     def __init__(self, link, config, start, execute):
         self.link, self.cfg, self.start = link, config, start
@@ -54,15 +86,30 @@ class Hover:
         self.flag_timestamp_us = {}
         self.buffer = b""
         self.land_sent = False
+        self.landing = LandingEvidence(191)
+        self.admitted_at = None
+        self.home_reset_counter = None
         self.floor_lift = True
         self.clearance_stamp = None
         self.reason = None
         self.heartbeat_at = -math.inf
 
     @property
-    def mission_completed(self):
+    def recipe_completed(self):
         decision = self.recipe_runtime.terminal if self.recipe_runtime else None
-        return self.phase == "DONE" and decision is not None and decision.success
+        return decision is not None and decision.success
+
+    @property
+    def mission_completed(self):
+        return self.phase == "DONE" and self.recipe_completed and self.land_sent and self.landing.error is None
+
+    @property
+    def needs_frame(self):
+        return self.ground_flow or self.cfg.get("position_takeoff") is True or recipe_name(self.cfg) != "hover"
+
+    def frame_counter(self, now):
+        value = self.get("xy_reset_counter", now, 2.5)
+        return value if type(value) is int and value >= 0 else None
 
     def change(self, phase, now, reason=None):
         self.phase, self.entered, self.reason = phase, now, reason
@@ -82,6 +129,8 @@ class Hover:
             mode = "OFFBOARD" if main_mode == 6 else mavutil.mode_string_v10(msg)
             values = {"mode": mode,
                       "armed": bool(msg.base_mode & M.MAV_MODE_FLAG_SAFETY_ARMED)}
+            if self.land_sent:
+                self.landing.observe(mode, values["armed"])
             # A later heartbeat in the same receive batch cannot restore ownership.
             if self.authority_loss is None:
                 airborne = self.phase in ("CLIMB_ATTITUDE", "HOVER_POSITION")
@@ -91,6 +140,8 @@ class Hover:
                     self.authority_loss = ("ABORT", "disarmed in flight phase")
         elif kind == "COMMAND_ACK" and msg.command == M.MAV_CMD_COMPONENT_ARM_DISARM:
             self.arm_ack = int(msg.result)
+        elif kind == "COMMAND_ACK" and self.land_sent:
+            self.landing.acknowledge(msg)
         elif kind == "STATUSTEXT":
             self.status_text = msg.text
         elif kind == "ATTITUDE" and all(map(math.isfinite, (msg.roll, msg.pitch, msg.yaw))):
@@ -128,8 +179,12 @@ class Hover:
                     reset = re.search(rb"(?m)^ +xy_reset_counter: (\d+)\n", body)
                     if reset:
                         self.samples["xy_reset_counter"] = int(reset[1]), observed
-                    else:
-                        self.samples.pop("xy_reset_counter", None)
+                    elif self.needs_frame:
+                        # xy_valid can precede the counter by several serial packets.
+                        # Never renew a partial pair. The previous pair expires normally.
+                        if flag[1] == b"False":
+                            self.samples[field] = False, observed
+                        return
                 if field == "local_position_invalid":
                     signal = re.search(rb"(?m)^ +offboard_control_signal_lost: (True|False)\n", body)
                     if not signal:
@@ -178,7 +233,10 @@ class Hover:
         row["calibrated_distance_m"] = (
             round(raw + 0.02, 3) if raw is not None and 0.04 <= raw <= 0.13 else None
         )
-        return dict(row, t=round(now - self.start, 3), phase=self.phase, recipe_record=self.recipe_record,
+        return dict(row, trace_format="onboard-v1", t=now - self.start, phase=self.phase,
+                    recipe_record=self.recipe_record, xy_reset_counter=self.frame_counter(now),
+                    land_ack=self.landing.ack, landing_interrupted=self.landing.interrupted,
+                    landed_disarmed=self.phase == "DONE", recipe_completed=self.recipe_completed,
                     position_source_ms=self.positions.stamp_ms, position_source_error=self.positions.error,
                     thrust_cmd=self.thrust, target_ned=self.goal, last_output=self.last_output,
                     subphase=self.recipe_runtime.phase if self.recipe_runtime else self.phase,
@@ -197,13 +255,31 @@ class Hover:
             checks.update({"水平位置有效": row["xy_valid"] is True,
                            "近期光流融合": row["flow_recent"],
                            "已落地": self.get("landed", now, 2) is True})
-        if now is not None and recipe_name(self.cfg) in ("roundtrip", "green_standoff"):
-            counter = self.get("xy_reset_counter", now, 2.5)
-            checks["起點座標世代"] = type(counter) is int and counter >= 0
+        if now is not None and self.needs_frame:
+            checks["起點座標世代"] = self.frame_counter(now) is not None
         return [name for name, ok in checks.items() if not ok]
 
     def ready(self, row):
         return not self.blockers(row)
+
+    def summary(self, now, *, status=False):
+        """Passive reads report telemetry only. Execution preserves the original admission."""
+        row = self.snapshot(now)
+        ready = self.ready(row) and self.phase != "ABORT"
+        admitted = self.admitted_at is not None
+        blockers = [] if admitted else self.blockers(row, now)
+        reason = self.reason
+        if self.execute:
+            preflight = admitted
+        elif status:
+            preflight = ready and not blockers
+        else:
+            preflight = None
+            reason = reason or ("passive telemetry only" if ready else "basic telemetry check failed")
+        return dict(row, execution=self.execute, telemetry_ready=ready, preflight=preflight,
+                    preflight_status={None: "NOT_EVALUATED", True: "PASS", False: "FAIL"}[preflight],
+                    preflight_blockers=blockers, admitted_at_s=self.admitted_at, reason=reason,
+                    mission_completed=self.mission_completed)
 
     def status_line(self, row, now):
         def reading(key):
@@ -280,7 +356,8 @@ class Hover:
             self.query(now)
         if self.phase == "PREFLIGHT":
             if not self.blockers(row, now):
-                self.home_reset_counter = self.get("xy_reset_counter", now, 2.5)
+                self.admitted_at = now - self.start
+                self.home_reset_counter = self.frame_counter(now)
                 self.yaw = self.get("yaw", now)
                 self.ground_z = row["pos_ned"][2]
                 self.ground_distance = row["dist_m"]
@@ -304,12 +381,11 @@ class Hover:
             self.heartbeat_at = now
         unsafe = (row["batt_v"] is None or row["batt_v"] < cfg["min_battery_voltage_v"]
                   or row["tilt_deg"] is None or row["tilt_deg"] > cfg["max_tilt_deg"])
-        if (self.phase in ("PRIME_OFFBOARD", "WAIT_OFFBOARD")
-                and recipe_name(cfg) in ("roundtrip", "green_standoff")):
-            reset = self.get("xy_reset_counter", now, 2.5)
-            if type(reset) is not int or reset != getattr(self, "home_reset_counter", None):
-                self.change("ABORT", now, "home frame missing or reset before admission")
-                return
+        if self.needs_frame and self.phase in ("PRIME_OFFBOARD", "WAIT_OFFBOARD", "ARM"):
+            if self.home_reset_counter is None or self.frame_counter(now) != self.home_reset_counter:
+                self.change("LAND" if armed else "ABORT", now, "home frame missing or reset before admission")
+                if not armed:
+                    return
         if self.phase not in ("LAND", "PRIME_OFFBOARD", "WAIT_OFFBOARD"):
             if unsafe or now - self.start >= cfg["mission_timeout_s"]:
                 self.change("LAND" if armed else "ABORT", now, "flight limit")
@@ -484,13 +560,9 @@ class Hover:
             if self.recipe_runtime is None:
                 home = (self.goal[0], self.goal[1], self.ground_z)
                 self.recipe_runtime = MissionSteps(cfg, home, self.yaw, now,
-                                                  getattr(self, "home_reset_counter", None))
-            reset = (self.get("xy_reset_counter", now, 2.5)
-                     if recipe in ("roundtrip", "green_standoff")
-                     else self.recipe_runtime.reset_counter)
-            # Return/visual routes require a known home frame; legacy short flights
-            # retain their existing telemetry admission without inventing a reset value.
-            frame_ok = recipe not in ("roundtrip", "green_standoff") or reset is not None
+                                                  self.home_reset_counter)
+            reset = self.frame_counter(now) if self.needs_frame else self.home_reset_counter
+            frame_ok = not self.needs_frame or reset is not None
             decision, self.recipe_record = self.recipe_runtime.decide(RecipeInput(
                 now, pos, mode=mode, armed=armed, position_valid=pos is not None and frame_ok,
                 reset_counter=reset, visual=self.visual_observation,
@@ -522,6 +594,7 @@ class Hover:
                         climb_feedforward = limit
                 self.send_position(now, climb_feedforward)
         if self.phase == "LAND":
+            self.landing.observe(mode, armed)
             if not self.land_sent:
                 self.link.mav.command_long_send(
                     *self.target, M.MAV_CMD_NAV_LAND, 0, 0, 0, 0,
@@ -529,7 +602,7 @@ class Hover:
                 self.land_sent = True
             if (armed is False and self.get("landed", now, 2) is True
                     and all(self.samples[key][1] > self.entered for key in ("armed", "landed"))):
-                self.change("DONE", now, self.reason)
+                self.change("DONE", now, self.reason or self.landing.error)
             elif now - self.entered >= 20:
                 self.change("ABORT", now, "landing confirmation timeout")
 
@@ -570,6 +643,8 @@ def main():
     seconds = getattr(args, "seconds", 5)
     if not math.isfinite(seconds) or seconds <= 0:
         parser.error("--seconds must be positive and finite")
+    if getattr(args, "execute", False) and cfg.get("execution_enabled") is not True:
+        parser.error("execution disabled by config")
     output = getattr(args, "output", None)
     if output:
         output.mkdir(parents=True, exist_ok=True)
@@ -619,22 +694,22 @@ def main():
         if trace:
             trace.close()
         link.close()
-    finished = time.monotonic()
-    row = flight.snapshot(finished)
-    result = dict(row, execution=flight.execute, telemetry_ready=flight.ready(row),
-                  preflight=not flight.blockers(row, finished), reason=flight.reason,
-                  mission_completed=flight.mission_completed)
+    result = flight.summary(time.monotonic(), status=args.command == "status")
     if args.command == "status":
-        return int(bool(flight.blockers(row, time.monotonic())))
+        return int(not result["preflight"])
     if output:
         (output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
     if output is not None and flight.ground_flow:
-        armed = {True: "已解鎖", False: "未解鎖", None: "解鎖狀態未知"}[row["armed"]]
-        detail = f" | {flight.reason}" if flight.reason else ""
-        print(f"{flight.phase} | {row['mode'] or '模式未知'} | {armed}{detail}")
+        armed = {True: "已解鎖", False: "未解鎖", None: "解鎖狀態未知"}[result["armed"]]
+        if not flight.execute:
+            detail = " | 基本遙測通過" if result["telemetry_ready"] else " | 基本遙測失敗"
+            detail += " | 完整准入未評估"
+        else:
+            detail = f" | {flight.reason}" if flight.reason else ""
+        print(f"{flight.phase} | {result['mode'] or '模式未知'} | {armed}{detail}")
     else:
         print(json.dumps(result, indent=2))
-    return 0 if (flight.mission_completed if flight.execute else result["preflight"]) else 1
+    return int(not result["mission_completed" if flight.execute else "telemetry_ready"])
 
 
 if __name__ == "__main__":

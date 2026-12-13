@@ -40,7 +40,9 @@ def test_closed_kinematic_decisions_replay_identically(recipe, tmp_path):
         assert math.dist(pos[:2], (0, 0)) < .15
     results = [replay(c, rows, tmp_path / f"run{i}") for i in range(2)]
     assert all(r["passed"] for r in results)
-    assert replay(c, rows, tmp_path / "compare", expected=expected)["compared_decisions"] == len(rows)
+    compared = replay(c, rows, tmp_path / "compare", expected=expected)
+    assert compared["compared_decisions"] == len(rows)
+    assert compared["receipt_check"] == "NOT_EVALUATED"
     expected[1]["phase"] = "WRONG"
     with pytest.raises(ValueError, match="step 2 field phase"):
         replay(c, rows, tmp_path / "mismatch", expected=expected)
@@ -98,10 +100,12 @@ def test_destination_uses_initial_heading(yaw):
     assert r.destination == pytest.approx((2+1.2*math.cos(yaw), 3+1.2*math.sin(yaw), -.6))
 
 
-def test_live_lifecycle_uses_recipe_and_handles_frame_reset():
+@pytest.mark.parametrize("recipe", ["hover", "forward", "roundtrip", "green_standoff"])
+@pytest.mark.parametrize("reset", [3, None])
+def test_live_lifecycle_uses_recipe_and_handles_frame_reset(recipe, reset, tmp_path):
     from tests.onboard.test_simple_hover import flight, sample
     f = flight()
-    f.cfg.update(config("roundtrip"))
+    f.cfg.update(config(recipe))
     f.ground_flow = True
     f.phase = "HOVER_POSITION"
     f.entered = f.reference_at = 0
@@ -109,18 +113,23 @@ def test_live_lifecycle_uses_recipe_and_handles_frame_reset():
     f.goal = (0,0,-.6)
     f.home_reset_counter = 2
     f.fuse_advanced_at = .1
+    f.positions.accept(100, (0,0,-.6))
     sample(f,.1,pos_ned=(0,0,-.6),dist_m=.62,xy_valid=True,cs_opt_flow=True,xy_reset_counter=2)
     assert f.recipe_runtime.phase == "HOLD_HOME"
-    f.fuse_advanced_at = .2
-    sample(f,.2,pos_ned=(0,0,-.6),dist_m=.62,xy_valid=True,cs_opt_flow=True,xy_reset_counter=3)
-    assert f.phase == "LAND"
-    assert f.land_sent
+    rows = [f.snapshot(.1)]
+    f.positions.accept(150, (0,0,-.6))
+    f.fuse_advanced_at = .15
+    sample(f,.15,pos_ned=(0,0,-.6),dist_m=.62,xy_valid=True,cs_opt_flow=True,xy_reset_counter=reset)
+    assert f.phase == "LAND" and f.land_sent
+    rows.append(f.snapshot(.15))
+    assert rows[-1]["recipe_record"]["input"]["reset_counter"] == reset
+    assert not replay_trace(f.cfg, rows, tmp_path/"reset")["passed"]
 
 
 @pytest.mark.parametrize("recipe", ["hover", "forward", "roundtrip", "green_standoff"])
 def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
     """Kinematic input through Hover.tick, including common LAND/disarm handling."""
-    from tests.onboard.test_simple_hover import flight, sample
+    from tests.onboard.test_simple_hover import flight, sample, land_ack
     from onboard.python.simple_hover import M
     f = flight()
     f.cfg.update(config(recipe))
@@ -133,6 +142,9 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
         mode = "POSCTL" if f.phase in ("PREFLIGHT", "PRIME_OFFBOARD") else "OFFBOARD"
         armed = f.phase in ("ARM", "HOVER_POSITION")
         f.fuse_advanced_at = now
+        f.positions.accept(i * 50, pos)
+        if f.phase == "LAND":
+            land_ack(f, now, M.MAV_RESULT_ACCEPTED)
         f.visual_observation = Observation("green_1", now, math.atan2(-pos[1], 2.2-pos[0]))
         sample(f, now, mode=mode, armed=armed, pos_ned=pos, dist_m=.02-pos[2],
                cs_opt_flow=True, xy_valid=True, xy_reset_counter=2,
@@ -159,6 +171,7 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
     assert len(land) == 1
     summary = replay_trace(f.cfg, trace, tmp_path/"host-trace")
     assert summary["passed"] and summary["compared_decisions"] > 0
+    assert summary["receipt_check"] == "onboard-v1"
     last = max(i for i, r in enumerate(trace) if r["recipe_record"] is not None)
     trace[last]["recipe_record"] = None
     with pytest.raises(ValueError, match="incomplete"):
@@ -274,11 +287,12 @@ def test_failed_mission_landing_is_not_completion():
     f.phase = "DONE"
     assert not f.mission_completed
 @pytest.mark.parametrize("counter", ["missing", "changed", "lost"])
-def test_return_recipe_never_arms_with_unknown_or_changed_home(counter):
+@pytest.mark.parametrize("recipe", ["hover", "forward", "roundtrip", "green_standoff"])
+def test_position_recipe_never_arms_with_unknown_or_changed_home(counter, recipe):
     from tests.onboard.test_simple_hover import flight, sample
     from onboard.python.simple_hover import M
     f = flight()
-    f.cfg.update(config("roundtrip"))
+    f.cfg.update(config(recipe))
     f.ground_flow = True
     for t, mode in ((0, "POSCTL"), (1.15, "POSCTL"), (1.2, "OFFBOARD")):
         f.fuse_advanced_at = t
@@ -323,7 +337,7 @@ def test_flow_publication_does_not_refresh_old_fusion(lag, recent):
     assert f.last_fuse == stamp - lag
     assert f.snapshot(1.05)['flow_recent'] is recent
 @pytest.mark.parametrize("interrupt", [False, True, "frozen", "missing", "wrong_sender", "disarmed",
-                                       "lost_then_resumed", "old_landed"])
+                                       "lost_then_resumed", "old_landed", "denied", "no_ack"])
 def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monkeypatch, interrupt):
     """Use a fake clock, fake transport and scripted estimates only."""
     import sys
@@ -344,6 +358,9 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
     def messages():
         for i in range(400):
             flying = i >= 45 and link.mav.command_long_send.call_args_list[-1].args[2] != constants.MAV_CMD_NAV_LAND
+            if i >= 45 and not flying and interrupt != "no_ack":
+                yield packet(get_type=lambda: "COMMAND_ACK", command=constants.MAV_CMD_NAV_LAND,
+                             result=constants.MAV_RESULT_DENIED if interrupt == "denied" else constants.MAV_RESULT_ACCEPTED)
             if interrupt == "disarmed" and i >= 50:
                 flying = False
             offboard = flying and not (interrupt is True and i >= 50)
@@ -397,12 +414,16 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
         return
     assert rows[-1]["terminal"] and rows[-1]["landed"] and not rows[-1]["armed"]
     assert not any(row["terminal"] for row in rows[:-1])
+    if interrupt in ("denied", "no_ack"):
+        assert "landing" in summary["reason"]
+        return
     if interrupt:
         with pytest.raises(ValueError, match="incomplete"):
             replay_trace(cfg, rows, tmp_path / "replay")
     else:
         replayed = replay_trace(cfg, rows, tmp_path / "replay")
         assert replayed["passed"] and replayed["compared_decisions"] > 1
+        assert replayed["receipt_check"] == "sih-v1"
         sample = next(r for r in rows if r["recipe_record"])
         for key, value in (("pos_ned", [2., 0., 0.]), ("t", 12.)):
             old = sample[key]
@@ -445,13 +466,31 @@ def test_onboard_replay_requires_source_residence_and_matching_receipts(tmp_path
         sample = RecipeInput(i * .05, steps.goal, "OFFBOARD", True, True, 0, True,
                              position_source_ms=stamp)
         decision, record = steps.decide(sample)
-        rows.append(dict(asdict(sample), recipe_record=record))
+        rows.append(dict(asdict(sample), trace_format="onboard-v1", position_source_error=None,
+                         xy_reset_counter=0, recipe_record=record))
         if i == 60:
             assert not decision.success
         if decision.land:
             break
     assert decision.success and stamp >= 4000
     assert replay_trace(cfg, rows, tmp_path / "fresh")["passed"]
+    for row in rows:
+        row["recipe_record"]["input"]["t"] += 1500.
+        row["recipe_record"]["t"] += 1500.
+    assert replay_trace(cfg, rows, tmp_path / "offset")["passed"]
+    for key in ("position_source_ms", "trace_format", "t", "armed", "mode", "scaled_time", "counter"):
+        changed = [dict(row) for row in rows]
+        for row in changed:
+            if key in ("position_source_ms", "trace_format"):
+                del row[key]
+            elif key == "scaled_time":
+                row["t"] *= .99
+            elif key == "counter":
+                row["xy_reset_counter"] += 1
+            else:
+                row[key] = {"t": 0, "armed": False, "mode": "POSCTL"}[key]
+        with pytest.raises(ValueError):
+            replay_trace(cfg, changed, tmp_path / key)
     rows[3]["position_source_ms"] += 1
     with pytest.raises(ValueError, match="source mismatch"):
         replay_trace(cfg, rows, tmp_path / "tampered")

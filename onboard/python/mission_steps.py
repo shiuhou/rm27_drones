@@ -98,7 +98,7 @@ class RecipeInput:
             v = row[key]
             if not isinstance(v, (tuple, list)) or len(v) != 3 or not all(map(_number, v)):
                 raise ValueError(f"invalid {key}")
-        if not _number(row["yaw"]) or row["reset_counter"] is None:
+        if not _number(row["yaw"]) or (row["reset_counter"] is None and row["position_valid"] is not False):
             raise ValueError("invalid yaw or reset_counter")
         visual = Observation.from_record(row["visual"]) if row.get("visual") is not None else None
         return cls(row["t"], row["pos_ned"], row["mode"], row["armed"], row["position_valid"],

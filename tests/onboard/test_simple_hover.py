@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -209,7 +210,7 @@ def test_pre_handoff_ceiling_precedes_position_transfer(distance, speed):
 def test_position_takeoff_pins_preflight_xy_and_yields_on_mode_loss():
     f = flight()
     f.cfg["position_takeoff"] = True
-    sample(f, 0, "POSCTL", False)
+    sample(f, 0, "POSCTL", False, xy_reset_counter=0)
     sample(f, 1.15, "POSCTL", False)
     sample(f, 1.2, armed=False)
     sample(f, 1.25, pos_ned=(1.3, 2.2, 0))
@@ -275,7 +276,7 @@ def test_ground_flow_takeoff_requires_advancing_fusion_and_holds_on_dropout():
     f.cfg.update(position_takeoff=True, target_height_m=0.60)
     f.ground_flow = True
     f.last_fuse = 1_000_000
-    good = dict(cs_opt_flow=True, xy_valid=True, landed=True)
+    good = dict(cs_opt_flow=True, xy_valid=True, landed=True, xy_reset_counter=0)
     admitted = dict(good, local_position_invalid=False, offboard_control_signal_lost=False)
     sample(f, 0, "POSCTL", False, **good)
     assert f.phase == "PREFLIGHT"
@@ -324,6 +325,7 @@ def test_ground_flow_poll_gap_requires_newer_recent_fusion(active, last_fuse, ob
 def test_ground_flow_builds_initial_reference_faster():
     f = flight()
     f.ground_flow = True
+    f.home_reset_counter = 0
     f.phase = "HOVER_POSITION"
     f.entered = 1
     f.reference_at = 1
@@ -333,11 +335,11 @@ def test_ground_flow_builds_initial_reference_faster():
     for i in range(1, 21):
         now = 1 + i * .05
         f.fuse_advanced_at = now
-        sample(f, now, cs_opt_flow=True, xy_valid=True)
+        sample(f, now, cs_opt_flow=True, xy_valid=True, xy_reset_counter=0)
     assert f.phase == "HOVER_POSITION"
     assert f.goal[2] == pytest.approx(-.105)
     f.goal = (1, 2, -.21)
-    sample(f, 2.05, cs_opt_flow=False, xy_valid=True)
+    sample(f, 2.05, cs_opt_flow=False, xy_valid=True, xy_reset_counter=0)
     assert f.goal[2] == pytest.approx(-.216)
 
 
@@ -345,6 +347,7 @@ def test_ground_flow_launch_velocity_feedforward_ramps_and_tapers():
     f = flight()
     f.cfg["launch_velocity_feedforward"] = True
     f.ground_flow = True
+    f.home_reset_counter = 0
     f.phase = "HOVER_POSITION"
     f.entered = f.reference_at = 1
     f.goal = (1, 2, 0)
@@ -354,7 +357,7 @@ def test_ground_flow_launch_velocity_feedforward_ramps_and_tapers():
                                (2.05, .55, .10), (2.10, .60, 0)]:
         f.fuse_advanced_at = now
         sample(f, now, pos_ned=(1, 2, -height), dist_m=.02 + height,
-               cs_opt_flow=True, xy_valid=True)
+               cs_opt_flow=True, xy_valid=True, xy_reset_counter=0)
         args = f.link.mav.set_position_target_local_ned_send.call_args.args
         assert args[4] == (0x9D8 if speed else 0x9F8)
         assert args[10] == pytest.approx(-speed)
@@ -364,6 +367,7 @@ def test_feedforward_slews_across_short_flow_dropout():
     f = flight()
     f.cfg.update(launch_velocity_feedforward=True, target_height_m=.60)
     f.ground_flow = f.hover_height_reached = True
+    f.home_reset_counter = 0
     f.phase = "HOVER_POSITION"
     f.entered, f.reference_at = 0, 1
     f.goal = (1, 2, -.45)
@@ -371,11 +375,11 @@ def test_feedforward_slews_across_short_flow_dropout():
     f.last_feedforward = .30
     for now, healthy, expected in [(1.05, False, .30), (1.10, False, .30), (1.15, True, .30)]:
         f.fuse_advanced_at = now
-        sample(f, now, pos_ned=(1, 2, -.45), dist_m=.47, cs_opt_flow=healthy, xy_valid=True)
+        sample(f, now, pos_ned=(1, 2, -.45), dist_m=.47, cs_opt_flow=healthy, xy_valid=True, xy_reset_counter=0)
         assert f.link.mav.set_position_target_local_ned_send.call_args.args[10] == pytest.approx(-expected)
         assert f.goal[2] == pytest.approx(-.45 - .12 * (now - 1))
     for now in (1.20, 3.71):
-        sample(f, now, pos_ned=(1, 2, -.45), dist_m=.47, cs_opt_flow=False, xy_valid=True)
+        sample(f, now, pos_ned=(1, 2, -.45), dist_m=.47, cs_opt_flow=False, xy_valid=True, xy_reset_counter=0)
     assert f.phase == "LAND"
     assert f.reason == "optical flow loss"
 
@@ -385,6 +389,7 @@ def test_forward_leg_along_launch_heading_waits_for_arrival():
     f = flight()
     f.cfg.update(json.loads(CONFIG.with_name("forward_hover.json").read_text()))
     f.ground_flow = True
+    f.home_reset_counter = 0
     f.phase = "HOVER_POSITION"
     f.entered = f.reference_at = f.ground_z = 0
     f.ground_distance, f.final_z, f.yaw = .02, -.60, math.pi / 2
@@ -393,7 +398,7 @@ def test_forward_leg_along_launch_heading_waits_for_arrival():
         now = i / 20
         y = 2 if now < 21 else 3.2
         f.fuse_advanced_at = now
-        sample(f, now, pos_ned=(1,y,-.60), dist_m=.62, cs_opt_flow=True, xy_valid=True)
+        sample(f, now, pos_ned=(1,y,-.60), dist_m=.62, cs_opt_flow=True, xy_valid=True, xy_reset_counter=0)
         if now <= 3:
             assert f.goal == (1, 2, -.60)
         if 19 <= now < 24:
@@ -408,7 +413,7 @@ def test_status_missing_stale_and_ground_admission():
     f = flight(execute=False)
     f.ground_flow = True
     assert "未知" in f.status_line(f.snapshot(0), 0)
-    sample(f, 1, armed=False, landed=True, cs_opt_flow=True, xy_valid=True)
+    sample(f, 1, armed=False, landed=True, cs_opt_flow=True, xy_valid=True, xy_reset_counter=0)
     row = f.snapshot(1)
     assert f.ready(row)
     assert f.blockers(row, 1) == ["近期光流融合"]
@@ -416,3 +421,155 @@ def test_status_missing_stale_and_ground_admission():
     assert not f.blockers(f.snapshot(1), 1)
     assert "過期" in f.status_line(f.snapshot(4), 4)
     assert not f.link.mav.mock_calls
+
+
+def land_ack(f, now, result, **fields):
+    f.receive(SimpleNamespace(get_srcSystem=lambda: f.target[0], get_srcComponent=lambda: f.target[1],
+                              get_type=lambda: "COMMAND_ACK", command=M.MAV_CMD_NAV_LAND,
+                              result=result, **fields), now)
+
+
+@pytest.mark.parametrize("case", ["denied", "absent", "in_progress", "wrong_target", "takeover", "accepted"])
+def test_landed_does_not_prove_automatic_completion(case):
+    f = flight()
+    f.recipe_runtime = SimpleNamespace(terminal=SimpleNamespace(success=True), phase="LAND")
+    land_ack(f, .9, M.MAV_RESULT_ACCEPTED)
+    f.change("LAND", 1.)
+    sample(f, 1.)
+    if case == "denied":
+        land_ack(f, 1.01, M.MAV_RESULT_DENIED)
+    if case == "wrong_target":
+        land_ack(f, 1.01, M.MAV_RESULT_ACCEPTED, target_system=99)
+    if case == "in_progress":
+        land_ack(f, 1.01, M.MAV_RESULT_IN_PROGRESS)
+    if case in ("accepted", "takeover", "denied"):
+        land_ack(f, 1.02, M.MAV_RESULT_ACCEPTED)
+    sample(f, 1.1, "POSCTL" if case == "takeover" else "AUTO LAND")
+    sample(f, 1.2, "POSCTL", False, landed=True)
+    assert f.phase == "DONE"
+    assert f.mission_completed is (case == "accepted")
+    assert f.link.mav.command_long_send.call_count == 1
+    if case != "accepted":
+        assert f.reason
+
+
+@pytest.mark.parametrize("action", ["check", "run", "status"])
+@pytest.mark.parametrize("available", [True, False])
+def test_cli_separates_passive_telemetry_and_admission(action, available, tmp_path, monkeypatch, capsys):
+    import sys
+    from onboard.python import simple_hover as h
+
+    clock = [0.]
+    link = Mock()
+    link.recv_match.return_value = None
+    monkeypatch.setattr(h.mavutil, "mavlink_connection", lambda *a, **kw: link)
+    monkeypatch.setattr(h, "time", SimpleNamespace(monotonic=lambda: clock[0],
+                       sleep=lambda dt: clock.__setitem__(0, clock[0]+dt)))
+    args = ["simple_hover", action, "--config", str(CONFIG.with_name("roundtrip.json"))]
+    args += ["--output", str(tmp_path)] if action == "run" else ["--seconds", ".1"]
+    monkeypatch.setattr(sys, "argv", args)
+    tick = Hover.tick
+
+    def receive_tick(self, now):
+        if available:
+            for key, value in dict(mode="POSCTL", armed=False, tilt_deg=0., dist_m=.02,
+                                   pos_ned=(0,0,0), batt_v=8., landed=True).items():
+                self.samples[key] = value, now
+        tick(self, now)
+
+    monkeypatch.setattr(Hover, "tick", receive_tick)
+    rc = h.main()
+    output = capsys.readouterr().out
+    if action == "status":
+        assert rc == 1 and "等待" in output
+        return
+    assert not link.mav.mock_calls
+    assert rc == (0 if available else 1)
+    result = json.loads(output if action == "check" else (tmp_path / "summary.json").read_text())
+    assert result["telemetry_ready"] is available
+    assert result["preflight"] is None and result["preflight_status"] == "NOT_EVALUATED"
+    assert "近期光流融合" in result["preflight_blockers"]
+    assert result["reason"] and not result["mission_completed"]
+
+
+def test_split_xy_reply_does_not_refresh_or_discard_previous_pair():
+    f = flight()
+    f.ground_flow = True
+    f.query_at, f.query_index = 1., 2
+    f.samples.update(xy_reset_counter=(4, 0.), xy_valid=(True, 0.))
+
+    def fragment(data):
+        f.receive(SimpleNamespace(get_type=lambda: "SERIAL_CONTROL", get_srcComponent=lambda: f.target[1],
+                  get_srcSystem=lambda: f.target[0], device=M.SERIAL_CONTROL_DEV_SHELL,
+                  flags=M.SERIAL_CONTROL_FLAG_REPLY, count=len(data), data=data), 1.1)
+
+    fragment(b"TOPIC: vehicle_local_position\n timestamp: 1000000 (0.01 seconds ago)\n xy_valid: True\n")
+    assert f.frame_counter(1.1) == 4 and f.frame_counter(2.6) is None
+    assert f.samples["xy_valid"] == (True, 0.)
+    fragment(b" xy_reset_counter: 5\n")
+    assert f.frame_counter(2.6) == 5
+    assert f.samples["xy_valid"][1] == f.samples["xy_reset_counter"][1]
+
+
+@pytest.mark.parametrize("armed", [False, True])
+def test_frame_reset_during_arm_never_starts_route(armed):
+    f = flight()
+    f.ground_flow = True
+    f.home_reset_counter = 1
+    f.phase = "ARM"
+    sample(f, .2, armed=armed, xy_reset_counter=2)
+    assert f.phase == ("LAND" if armed else "ABORT")
+    assert f.land_sent is armed
+    assert not f.link.mav.set_position_target_local_ned_send.called
+
+
+def test_legacy_passive_check_uses_same_admission_and_tilt_limit():
+    from onboard.python.hover_check import observe
+
+    def packet(kind, **fields):
+        return SimpleNamespace(get_srcSystem=lambda: 1, get_srcComponent=lambda: 1,
+                               get_type=lambda: kind, **fields)
+
+    link = Mock()
+    link.recv_match.side_effect = [
+        packet("HEARTBEAT", custom_mode=6 << 16, base_mode=0, autopilot=M.MAV_AUTOPILOT_PX4),
+        packet("ATTITUDE", roll=1., pitch=0., yaw=0.),
+        packet("SYS_STATUS", voltage_battery=8000),
+        packet("DISTANCE_SENSOR", orientation=25, min_distance=2, current_distance=3, max_distance=600),
+        packet("LOCAL_POSITION_NED", time_boot_ms=10, x=0., y=0., z=0., vz=0.),
+        None,
+    ]
+    result = observe(link, 1, json.loads(CONFIG.with_name("roundtrip.json").read_text()))
+    assert result["heartbeat_fresh"] and not result["telemetry_ready"]
+    assert result["preflight"] is None and "傾角" in result["preflight_blockers"]
+    assert not link.mav.mock_calls
+
+
+def test_status_checks_full_admission_and_execution_remembers_when_it_passed():
+    f = flight(execute=False)
+    f.ground_flow = True
+    f.fuse_advanced_at = .5
+    sample(f, .5, armed=False, xy_reset_counter=1, cs_opt_flow=True, xy_valid=True, landed=True)
+    assert f.summary(.5)["preflight"] is None
+    assert f.summary(.5, status=True)["preflight"] is True
+    assert f.summary(4., status=True)["preflight"] is False
+    f.execute = True
+    f.tick(.5)
+    assert f.phase == "PRIME_OFFBOARD"
+    result = f.summary(4.)
+    assert result["preflight"] and result["admitted_at_s"] == .5
+    assert not result["telemetry_ready"]
+
+
+def test_disabled_execution_cannot_return_a_successful_passive_exit(monkeypatch, tmp_path):
+    import sys
+    from onboard.python import simple_hover as h
+    link = Mock()
+    monkeypatch.setattr(h.mavutil, "mavlink_connection", link)
+    monkeypatch.setattr(sys, "argv", ["simple_hover", "run", "--execute", "--config",
+                                     str(CONFIG.with_name("roundtrip.json")), "--output", str(tmp_path)])
+    with pytest.raises(SystemExit) as exc:
+        h.main()
+    assert exc.value.code == 2
+    link.assert_not_called()
+    assert not list(tmp_path.iterdir())
