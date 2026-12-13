@@ -503,7 +503,25 @@ still declares 3.12; installing its source with `--no-deps` in the Sim endpoint 
 an explicit interface-only experiment, not general 3.17 physics certification.
 No historical training lock or shared environment is changed.
 
-Run from the root with six prepared isolated interpreters under ENVS:
+For the **current checkout**, run the native comparison from the root with
+CPython 3.12, uv and the retained local
+`.agents/runs/pdf-interface-alignment/local-rebuild/` bundle. The bundle and
+its wheelhouse are local inputs. The test verifies the manifest, rebuilds the
+six environments offline in a temporary directory, runs the frozen baseline,
+then checks the current sources against `configs/interface_sources_current.json`.
+It requires the same 35 results and all six sample payloads. The current lock
+includes the strict JSON reader. The original source lock remains frozen.
+A pre-existing `RM27_EXCHANGE_ENVS` explicitly selects prepared environments
+whose editable modules must resolve inside this checkout.
+
+```bash
+env -u RM27_EXCHANGE_ENVS PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 \
+  /home/shiuhou/venvs/mujoco/bin/python -m pytest tests/test_interface_exchange.py -q
+```
+
+The following historical commands require the **matching frozen workspace**
+and its six prepared interpreters under ENVS. A current tree with different
+source bytes must fail the historical preflight.
 
 ```bash
 python3 -m rm27_exchange --envs /absolute/ENVS --output /new/result
