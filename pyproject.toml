@@ -14,6 +14,7 @@ dependencies = [
   "trimesh>=4.0",
   "Pillow>=10",
   "pymavlink==2.4.49",
+  "pyserial>=3.5",
   "matplotlib>=3.9",
   "jsonschema>=4.10",
   "scipy>=1.11",

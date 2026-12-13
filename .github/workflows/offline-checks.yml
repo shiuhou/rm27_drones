@@ -13,9 +13,23 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install portable contract dependencies
-        run: python -m pip install --upgrade pip jsonschema numpy scipy
+        run: python -m pip install --upgrade pip jsonschema numpy scipy pytest pymavlink pyserial
       - name: Bytecode syntax check
-        run: python -m compileall -q rm27 rm27_exchange components/rm27_non_rl/rm27_non_rl
+        run: python -m compileall -q -x '^rm27/autopilot/vendor/' rm27 rm27_exchange onboard/python components/rm27_non_rl/rm27_non_rl
+      - name: Check installed validation and doctor on a portable fixture
+        run: |
+          python -m pip install --no-deps .
+          cd "$RUNNER_TEMP"
+          python -I -c 'from rm27_exchange.validation import schemas, validator_for; assert len(schemas()) == 7; assert not validator_for("evaluation.schema.json#/$defs/EpisodeEvaluationResult").is_valid({})'
+          mkdir -p fixture/configs
+          cp -r "$GITHUB_WORKSPACE/contracts" fixture/
+          cp "$GITHUB_WORKSPACE/configs/rk3576/roundtrip.json" fixture/configs/
+          python -I -m rm27 doctor --root fixture --json
+          if python -I -m rm27 doctor --root fixture --require-asm2 --json; then
+            exit 1
+          else
+            test "$?" = 1
+          fi
       - name: Run portable contract tests
         env:
           PYTHONDONTWRITEBYTECODE: "1"
@@ -25,3 +39,10 @@ jobs:
           python -m unittest discover -s tests/contracts -p 'test_validation.py' -q
           python -m unittest discover -s tests/contracts -p 'test_handover_protocol.py' -q
           python -m rm27_exchange.handover_scenarios --snapshots
+      - name: Verify shared position decisions and independent evidence offline
+        run: |
+          python -B -m pytest -q \
+            tests/onboard/test_mission_steps.py tests/onboard/test_simple_hover.py \
+            tests/onboard/test_mission_report.py tests/onboard/test_mission_bundle.py \
+            tests/test_episode_evidence.py \
+            tests/test_sensor_timeline.py::test_sensor_join_respects_delivery_time_and_origin
