@@ -8,6 +8,8 @@ import subprocess
 import tempfile
 import time
 
+from .validation import loads_json
+
 class Rejected(ValueError):
     pass
 
@@ -26,18 +28,29 @@ class Worker:
         self.process = subprocess.Popen([str(python), '-u', '-m', 'interface_worker'], cwd=self.repo,
                                         env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=self.log)
+        os.set_blocking(self.process.stdin.fileno(), False)
         self.buffer = b''
 
     def call(self, kind, payload, *, reject=False, envelope=None):
         self.seq += 1
         request = dict(version=1,source='coordinator',seq=self.seq,input_kind='synthetic',kind=kind,payload=payload)
         if envelope: request.update(envelope)
-        try:
-            self.process.stdin.write((finite_json(request)+'\n').encode())
-            self.process.stdin.flush()
-        except (BrokenPipeError, OSError) as exc:
-            raise RuntimeError('worker disconnected: '+self.source) from exc
-        deadline=time.monotonic()+self.timeout
+        deadline = time.monotonic() + self.timeout
+        pending = memoryview((finite_json(request)+'\n').encode())
+        while pending:
+            wait = deadline - time.monotonic()
+            if wait <= 0 or not select.select([], [self.process.stdin], [], wait)[1]:
+                self.close()
+                raise TimeoutError('worker write timeout: '+self.source)
+            try:
+                written = os.write(self.process.stdin.fileno(), pending)
+            except BlockingIOError:
+                continue
+            except OSError as exc:
+                raise RuntimeError('worker disconnected: '+self.source) from exc
+            if not written:
+                raise RuntimeError('worker disconnected: '+self.source)
+            pending = pending[written:]
         while b'\n' not in self.buffer:
             wait=deadline-time.monotonic()
             if wait<=0 or not select.select([self.process.stdout],[],[],max(0,wait))[0]:
@@ -51,14 +64,20 @@ class Worker:
             if len(self.buffer)>1_000_000:
                 self.close(); raise RuntimeError('oversized worker reply')
         line,self.buffer=self.buffer.split(b'\n',1)
-        reply=json.loads(line,parse_constant=lambda x: (_ for _ in ()).throw(Rejected('nonfinite JSON')))
-        if (reply.get('version')!=1 or reply.get('source')!=self.source or reply.get('seq')!=request['seq']
+        try:
+            reply = loads_json(line, label='worker reply')
+        except (ValueError, RecursionError) as exc:
+            raise Rejected('invalid worker reply') from exc
+        if (not isinstance(reply, dict) or type(reply.get('version')) is not int
+                or type(reply.get('seq')) is not int or reply.get('version')!=1
+                or reply.get('source')!=self.source or reply.get('seq')!=request['seq']
+                or reply.get('ok') is True and 'payload' not in reply
                 or reply.get('kind')!=kind or reply.get('input_kind')!='synthetic' or type(reply.get('ok')) is not bool):
             raise Rejected('reply identity/schema mismatch')
         if reject:
             if reply['ok']: raise AssertionError('expected refusal from '+self.source)
             return reply
-        if not reply['ok']: raise Rejected(self.source+': '+reply.get('error','unknown'))
+        if not reply['ok']: raise Rejected(self.source+': '+str(reply.get('error','unknown')))
         return reply['payload']
 
     def hello(self):
@@ -100,7 +119,8 @@ class Admission:
 
     def receive(self, message, now_ns):
         try:
-            if (type(message.get('version')) is not int or message.get('version')!=1 or message.get('input_kind')!='synthetic'
+            if (not isinstance(message, dict) or not isinstance(message.get('payload'), dict)
+                    or type(message.get('version')) is not int or message.get('version')!=1 or message.get('input_kind')!='synthetic'
                     or message.get('source') not in self.config['sources']
                     or message.get('kind') not in ('localization','control','recovery')):
                 raise Rejected('source/schema/input_kind')
@@ -115,9 +135,9 @@ class Admission:
             epoch=message['epoch']
             if type(epoch) is not int or epoch<0 or (self.epoch is not None and epoch<self.epoch):
                 raise Rejected('epoch reversed/invalid')
+            finite_json(message)
             if self.epoch!=epoch:
                 self.invalidate(); self.epoch=epoch
-            finite_json(message)
             self.last[source]=(seq,stamp)
             return message['payload']
         except (ValueError,KeyError,TypeError) as exc:
@@ -126,7 +146,9 @@ class Admission:
             raise Rejected(str(exc)) from exc
 
     def register(self, epoch):
-        if epoch!=self.epoch: raise Rejected('epoch registration mismatch')
+        if type(epoch) is not int or epoch!=self.epoch:
+            self.invalidate()
+            raise Rejected('epoch registration mismatch')
         self.registered=True
 
     def acquire(self, owner):
@@ -143,6 +165,9 @@ class Admission:
         payload=self.receive(message,now_ns)
         if message['kind']!='control':
             self.invalidate(); raise Rejected('control message kind required')
+        if type(generation) is not int:
+            self.invalidate()
+            raise Rejected('invalid generation type')
         if not self.registered or self.owner!=message['source'] or generation!=self.generation:
             raise Rejected('control ownership/registration revoked')
         return payload
@@ -159,14 +184,18 @@ class Session:
     def call(self, source, kind, payload):
         try:
             return self.workers[source].call(kind,payload)
-        except (Rejected,RuntimeError,TimeoutError,OSError):
+        except (ValueError, RuntimeError, OSError, KeyError, TypeError):
             self.admission.invalidate()
             raise
 
     def localization(self, message, now_ns, registration):
         payload=self.admission.receive(message,now_ns)
-        if (message['kind']!='localization' or message['source'] not in ('vio','slam') or payload.get('localization_epoch')!=message['epoch']
-                or payload.get('source_time',{}).get('raw_value')!=message['time_ns']):
+        source_time = payload.get('source_time')
+        if (message['kind']!='localization' or message['source'] not in ('vio','slam')
+                or type(payload.get('localization_epoch')) is not int
+                or payload.get('localization_epoch')!=message['epoch']
+                or not isinstance(source_time, dict) or type(source_time.get('raw_value')) is not int
+                or source_time['raw_value']!=message['time_ns'] or not isinstance(registration, dict)):
             self.admission.invalidate()
             raise Rejected('localization envelope/payload mismatch')
         # Registration only becomes usable after the actual PX4 adapter accepts the estimate.
@@ -183,17 +212,13 @@ class Session:
                 not 0<=now_ns-self.localization_time_ns<=self.admission.config['max_age_ns']):
             self.admission.invalidate()
             raise Rejected('localization stream stale')
-        if payload.get('time_ns')!=message['time_ns']:
+        if type(payload.get('time_ns')) is not int or payload.get('time_ns')!=message['time_ns']:
             self.admission.invalidate()
             raise Rejected('control envelope/payload time mismatch')
-        try:
-            # Validate the packet before applying the command to the simulation proxy.
-            packet=self.call('px4','ctbr',payload)
-            motor=self.call('sim','ctbr',payload)
-            return motor,packet
-        except (Rejected,RuntimeError,TimeoutError,OSError):
-            self.admission.invalidate()
-            raise
+        # Session.call revokes once on either transport failure.
+        packet=self.call('px4','ctbr',payload)
+        motor=self.call('sim','ctbr',payload)
+        return motor,packet
 
     def event(self, message, now_ns):
         event=self.admission.receive(message,now_ns)

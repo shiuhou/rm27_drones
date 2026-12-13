@@ -89,3 +89,52 @@ def test_fresh_control_cannot_outlive_localization_stream():
     with pytest.raises(Rejected,match='localization stream stale'):
         session.control(dict(message,kind='control',source='rl',seq=1,time_ns=now,payload={'time_ns':now}),now,generation)
     assert session.admission.owner is None and not session.admission.registered
+@pytest.mark.parametrize('defect', ['empty', 'payload', 'stamp', 'epoch', 'generation'])
+def test_malformed_envelope_revokes_without_calling_worker(defect):
+    session = Session({}, dict(CONFIG, identity='fixture'))
+    gate = session.admission
+    message = dict(version=1, kind='localization', input_kind='synthetic', source='vio', seq=0,
+                   epoch=0, time_ns=100, clock=CONFIG['clock'], identity='fixture', payload={})
+    gate.receive(message, 100)
+    gate.register(0)
+    token = gate.acquire('rl')
+    with pytest.raises(Rejected):
+        if defect == 'epoch':
+            gate.register(False)
+        elif defect == 'generation':
+            gate.control(dict(message, kind='control', source='rl'), 100, True)
+        elif defect == 'stamp':
+            session.localization(dict(message, seq=1, payload={'source_time': None, 'localization_epoch': 0}), 100, {})
+        else:
+            gate.receive(None if defect == 'empty' else dict(message, seq=1, payload=[]), 100)
+    assert gate.owner is None and not gate.registered and gate.generation == token + 1
+
+
+@pytest.mark.parametrize('reply', ['invalid', '[]', '{"seq":1,"seq":1}', '{"seq":NaN}',
+                                   '{"version":1,"seq":true,"kind":"probe","source":"fixture",'
+                                   '"input_kind":"synthetic","ok":true,"payload":{}}'])
+def test_bad_worker_reply_revokes_old_admission(tmp_path, reply):
+    import sys
+    (tmp_path/'interface_worker.py').write_text(f"input()\nprint({reply!r}, flush=True)\n")
+    worker = Worker('fixture', tmp_path, sys.executable, timeout_s=2)
+    session = Session({'fixture': worker}, {})
+    session.admission.owner, session.admission.registered = 'nonrl', True
+    try:
+        with pytest.raises(Rejected):
+            session.call('fixture', 'probe', {})
+        assert session.admission.owner is None and not session.admission.registered
+        assert session.admission.generation == 1
+    finally:
+        worker.close()
+
+
+def test_write_and_read_share_timeout(tmp_path):
+    import sys
+    (tmp_path/'interface_worker.py').write_text('import time\ntime.sleep(2)\n')
+    worker = Worker('fixture', tmp_path, sys.executable, timeout_s=.1)
+    try:
+        with pytest.raises(TimeoutError, match='write timeout'):
+            worker.call('probe', {'data': 'x' * 1_000_000})
+        assert worker.process.poll() is not None
+    finally:
+        worker.close()
