@@ -19,7 +19,8 @@ except ImportError:  # jsonschema 4.10 in the documented system interpreter
 
 
 ROOT = Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / 'contracts/v0.1.0'
+_PACKAGED = Path(__file__).resolve().parent / '_contracts_v010'
+BUNDLE = _PACKAGED if _PACKAGED.is_dir() else ROOT / 'contracts/v0.1.0'
 BASE = 'https://rm27.example/contracts/v0.1.0/'
 DIALECT = 'https://json-schema.org/draft/2020-12/schema'
 NAMES = ('common', 'state', 'dynamics', 'geometry', 'control', 'evaluation', 'feasibility')

@@ -1,6 +1,7 @@
 """Unit tests for workspace doctor diagnostics."""
 
 from pathlib import Path
+import shutil
 
 from rm27.integration.doctor import inspect_workspace
 
@@ -28,3 +29,14 @@ def test_doctor_flags_invalid_json_and_missing_drone_config(tmp_path):
     assert report["ok"] is False
     assert len(report["configs"]["invalid_json"]) == 1
     assert any("missing.json" in err for err in report["configs"]["errors"])
+
+
+def test_doctor_reads_requested_schema_bundle_not_imported_workspace(tmp_path):
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs/test.json").write_text("{}")
+    bundle = Path("contracts/v0.1.0/schemas")
+    shutil.copytree(ROOT / bundle, tmp_path / bundle)
+    report = inspect_workspace(tmp_path)
+    assert report["ok"] and not report["asm2_inputs"]["available"]
+    (tmp_path / bundle / "control.schema.json").unlink()
+    assert not inspect_workspace(tmp_path)["ok"]

@@ -27,8 +27,14 @@ dev = [
 ]
 
 [tool.setuptools]
-packages = ["rm27", "rm27_exchange"]
+packages = ["rm27", "rm27.integration", "rm27.experiments", "rm27_exchange", "rm27_exchange._contracts_v010"]
 include-package-data = false
+
+[tool.setuptools.package-dir]
+"rm27_exchange._contracts_v010" = "contracts/v0.1.0"
+
+[tool.setuptools.package-data]
+"rm27_exchange._contracts_v010" = ["schemas/*.schema.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

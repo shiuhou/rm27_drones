@@ -1,6 +1,8 @@
 """Workspace diagnostics: dependencies, submodules, configs, contracts, and generation split."""
 
 import argparse
+import ast
+import hashlib
 import importlib
 import importlib.metadata
 import json
@@ -66,7 +68,7 @@ def _check_submodules(root):
         parts = line[1:].strip().split()
         if len(parts) < 2:
             continue
-        entry = {"commit": parts[0], "path": parts[1]}
+        entry = {"commit": parts[0], "path": parts[1], "marker": marker}
         if marker == "-":
             uninitialized.append(entry)
         else:
@@ -92,8 +94,8 @@ def _check_configs(root):
     scene_path = configs_dir / "scene.json"
     if scene_path.is_file() and "scene.json" in valid:
         scene = json.loads(scene_path.read_text(encoding="utf-8"))
-        drone_cfg = scene.get("drone_config")
-        if drone_cfg and not (root / drone_cfg).is_file():
+        drone_cfg = scene.get("drone_config") if isinstance(scene, dict) else None
+        if not isinstance(drone_cfg, str) or not (root / drone_cfg).is_file():
             errors.append(f"configs/scene.json references missing drone_config: {drone_cfg}")
     return {
         "present": True,
@@ -108,10 +110,17 @@ def _check_contracts(root):
     if not bundle_dir.is_dir():
         return {"available": False, "schemas": 0}
     try:
-        from rm27_exchange.validation import schemas
+        from jsonschema import Draft202012Validator
+        from rm27_exchange.validation import BASE, DIALECT, NAMES, read_json
 
-        loaded = schemas()
-        return {"available": True, "schemas": len(loaded)}
+        # A wheel can inspect a checkout other than the one providing this module.
+        for name in NAMES:
+            path = bundle_dir / f"{name}.schema.json"
+            schema = read_json(path)
+            if schema.get("$id") != BASE + path.name or schema.get("$schema") != DIALECT:
+                raise ValueError(f"schema identity mismatch: {path}")
+            Draft202012Validator.check_schema(schema)
+        return {"available": True, "schemas": len(NAMES)}
     except Exception as exc:
         return {"available": False, "error": str(exc)}
 
@@ -131,6 +140,42 @@ def _check_symlinks(root):
     return links
 
 
+def _asm2_inputs(root):
+    """Static compatibility only. Do not import or run the inspected component."""
+    issues = []
+    source = root / "components/rm27_sim/rm27_sim"
+    try:
+        tree = ast.parse((source / "simulation/asm2.py").read_bytes())
+        classes = {item.name: item for item in tree.body if isinstance(item, ast.ClassDef)}
+        scorer = classes.get("ContactScorer")
+        if "ContactOutcomePolicy" not in classes:
+            issues.append("missing ContactOutcomePolicy")
+        if not scorer or not any(isinstance(n, ast.FunctionDef) and n.name == "interval_stream_row"
+                                 for n in scorer.body):
+            issues.append("missing ContactScorer.interval_stream_row")
+        if not scorer or not any(isinstance(n, ast.Attribute) and n.attr == "policy"
+                                  and isinstance(n.ctx, ast.Store) for n in ast.walk(scorer)):
+            issues.append("missing ContactScorer.policy assignment")
+    except (OSError, SyntaxError, ValueError) as exc:
+        issues.append(str(exc))
+    if not (source / "evaluation/contact_adapter.py").is_file():
+        issues.append("missing contact adapter")
+    aircraft = root / "data/shared_aircraft/aircraft.json"
+    try:
+        model = json.loads(aircraft.read_text(encoding="utf-8"))
+        entry = model["entries"]["default"]
+        if model["aircraft"] != "ASM2" or not (aircraft.parent / model["plant_metadata"]).is_file():
+            issues.append("missing or incorrect ASM2 model metadata")
+        if hashlib.sha256((aircraft.parent / entry["path"]).read_bytes()).hexdigest() != entry["sha256"]:
+            issues.append("ASM2 model XML digest mismatch")
+        sim_model = root / "components/rm27_sim/data/shared_aircraft/aircraft.json"
+        if not aircraft.samefile(sim_model):
+            issues.append("Sim and root resolve different aircraft manifests")
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        issues.append(str(exc))
+    return {"scope": "static local ASM2 inputs only", "available": not issues, "issues": issues}
+
+
 def inspect_workspace(root=ROOT):
     """Collect read-only diagnostic state for this RM27 root checkout."""
     root = Path(root).resolve()
@@ -140,12 +185,15 @@ def inspect_workspace(root=ROOT):
     symlinks = _check_symlinks(root)
     deps = _check_dependencies()
     healthy_core = (
-        not configs["invalid_json"]
+        configs["present"] and bool(configs["valid_json"])
+        and not configs["invalid_json"]
         and not configs["errors"]
         and contracts.get("available", False)
     )
     return {
         "ok": healthy_core,
+        "scope": "local JSON configs and contract schemas only",
+        "asm2_inputs": _asm2_inputs(root),
         "root": str(root),
         "python": {"executable": sys.executable, "version": sys.version.split()[0]},
         "generations": {
@@ -176,7 +224,8 @@ def inspect_workspace(root=ROOT):
 
 def _format_summary(report):
     lines = [
-        f"RM27 workspace doctor: {'OK' if report['ok'] else 'ISSUES_FOUND'}",
+        f"RM27 doctor ({report['scope']}): {'OK' if report['ok'] else 'ISSUES_FOUND'}",
+        f"ASM2: {report['asm2_inputs']}",
         f"Root: {report['root']}",
         f"Python: {report['python']['executable']} ({report['python']['version']})",
         "Dependencies: "
@@ -197,8 +246,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
     parser.add_argument("--json", action="store_true", help="Emit full JSON report")
+    parser.add_argument("--require-asm2", action="store_true", help="Also require static local ASM2 inputs")
     args = parser.parse_args()
     report = inspect_workspace(args.root)
+    if args.require_asm2:
+        report["scope"] = "local configs, schemas and static ASM2 inputs"
+        report["ok"] = report["ok"] and report["asm2_inputs"]["available"]
     if args.json:
         print(json.dumps(report, indent=2))
     else:
