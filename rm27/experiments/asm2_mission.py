@@ -16,6 +16,9 @@ from .sih_roundtrip import lockstep_cpu, require_idle
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTANCE = 66
+# At rest during AUTO.LAND the Z loop needs about 0.63 m/s of internal
+# velocity demand to reach low thrust without clipping. LAND still requests 0.10 m/s.
+ASM2_MAX_DOWN_M_S = 0.7
 # Independent truth samples at the two ends of [start, stop) cannot be extrapolated.
 CONFIRM_S = 2 * mission_steps.MAX_STEP_S
 
@@ -28,12 +31,17 @@ def truth_sample(stamp, actual):
     return [stamp, n, -west, -up, actual["ground_contact"], yaw]
 
 
-def _range_setup(runtime, output, ground):
-    """Only the private simulator receives its own model's quantised ground range."""
+def _configure_simulator(runtime, output, ground):
+    """Apply and verify the two model-specific settings before creating Hover."""
+    command = [runtime.binary.parent/"px4-param", "--instance", str(INSTANCE)]
     with (output/"parameters.txt").open("x") as report:
-        for args in (("set", "EKF2_MIN_RNG", str(ground)), ("show", "-a")):
-            subprocess.run([runtime.binary.parent/"px4-param", "--instance", str(INSTANCE), *args],
-                           check=True, stdout=report, stderr=report, timeout=10)
+        def param(*args):
+            subprocess.run([*command, *args], check=True, stdout=report, stderr=report, timeout=10)
+
+        for key, value in (("EKF2_MIN_RNG", ground), ("MPC_Z_VEL_MAX_DN", ASM2_MAX_DOWN_M_S)):
+            param("set", key, str(value))
+            param("compare", key, str(value))
+        param("show", "-a")
 
 
 def _drive(runtime, cfg, output, ground):
@@ -62,7 +70,7 @@ def _drive(runtime, cfg, output, ground):
                 runtime.heartbeat()
                 next_heartbeat += .5
             if future is None and now >= 2:
-                future = setup.submit(_range_setup, runtime, output, ground)
+                future = setup.submit(_configure_simulator, runtime, output, ground)
             if flight is None and now >= 12 and future.done():
                 future.result()
                 flight = Hover(link, dict(cfg, execution_enabled=True), now, True)

@@ -122,6 +122,18 @@ def test_landing_needs_fresh_confirmation_from_both_sources():
     assert f.phase == "DONE" and not f.mission_completed
 
 
+def test_ground_contact_alone_still_times_out_at_twenty_seconds():
+    f = flight()
+    f.change("LAND", 1.)
+    sample(f, 1.)
+    sample(f, 20.99, "AUTO LAND", landed=True)
+    assert f.phase == "LAND"
+    sample(f, 21., "AUTO LAND", landed=True)
+    assert f.phase == "ABORT" and f.reason == "landing confirmation timeout"
+    assert f.link.mav.command_long_send.call_count == 1
+    assert not f.link.mav.set_position_target_local_ned_send.called
+
+
 def test_position_duplicates_do_not_renew_age_and_reversal_invalidates():
     f = flight()
     msg = Mock(x=1., y=2., z=-.6, vz=0., time_boot_ms=1000)

@@ -223,6 +223,21 @@ def test_metrics_separate_estimate_from_truth_and_physical_failure(tmp_path):
     assert data["truth_ascent_drift_m"] == .02 and data["ascent_xy_drift_m"] == 0.
 
 
+@pytest.mark.parametrize("phase,armed,confirmed,expected", [
+    ("DONE", False, True, 16.75), ("ABORT", False, True, None),
+    ("DONE", True, True, None), ("DONE", False, False, None),
+])
+def test_report_distinguishes_disarm_from_confirmed_landing(tmp_path, phase, armed, confirmed, expected):
+    rows = [dict(t=1., phase="HOVER_POSITION"), dict(t=3., phase="LAND"),
+            dict(t=19.6, phase="LAND", armed=False),
+            dict(t=19.75, phase=phase, armed=armed, landed_disarmed=confirmed)]
+    (tmp_path/"trace.jsonl").write_text("".join(json.dumps(r)+"\n" for r in rows))
+    (tmp_path/"summary.json").write_text(json.dumps(dict(truth_motion={"land_to_disarm_s": 16.55})))
+    data = metrics.metrics(tmp_path)
+    assert data["land_to_disarm_s"] == 16.55
+    assert data["land_to_confirmation_s"] == expected
+
+
 def test_sih_report_includes_climb_before_first_decision(tmp_path):
     # SIH starts the recipe *after* the initial climb, unlike the board trace.
     rows = [dict(trace_format="sih-v1", t=t, phase="CLIMB", ground_z=1., pos_ned=[x, 0., z])

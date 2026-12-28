@@ -179,6 +179,9 @@ def metrics(run):
         peak = max(peak, value)
         sag = max(sag, peak-value)
     truth = summary.get("truth_motion", {})
+    land = next((r["t"] for r in raw if r["phase"] == "LAND"), None)
+    last = raw[-1]
+    confirmed = last["phase"] == "DONE" and last.get("landed_disarmed") is True and last.get("armed") is False
     holds = summary.get("truth_hold_s") or {name: h["joint_s"] for name, h in summary.get("truth_holds", {}).items()}
     return dict(verification=summary.get("verification", "onboard trace"), evidence=evidence,
                 passed=summary.get("passed", summary.get("mission_completed")), reason=summary.get("reason"),
@@ -197,4 +200,6 @@ def metrics(run):
                 truth_turn_error_deg=truth.get("turn_error_deg") or None,
                 arm_to_lift_s=truth.get("arm_to_lift_s"), descent_s=truth.get("descent_s"),
                 contact_to_disarm_s=truth.get("contact_to_disarm_s"),
+                land_to_disarm_s=truth.get("land_to_disarm_s"),
+                land_to_confirmation_s=last["t"]-land if land is not None and confirmed else None,
                 phases=legs)

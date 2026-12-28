@@ -605,6 +605,7 @@ SITL 另從 ULog 核對 position／attitude=false、rates=true。最長等待 `m
 - `mission_log.py` 在新目錄保存配置、來源雜湊、摘要與清單。`mission_replay` 讀取 JSONL，在獨立狀態中重建決策與位置輸出，無連線。
 - `onboard/mission` 導向 `mission_cli.py`。本機合成測試、報告和保存參考比對分屬 mission_bench、mission_metrics、mission_shadow。打包交由 deploy/rk3576/mission_bundle.py，板端包只含飛行所需的任務核心、傳輸、記錄、回放、啟動器與配置。
 - `rm27/experiments/asm2_mission.py` 用既有 Sim Aircraft 和 PX4 Runtime 驅動同一個 Hover。按 HIL 時鐘發送，獨立記錄真值，結束後評分。純位置任務不取用視覺。green_standoff 只在明示合成地圖時注入方位角。
+- ASM2 只在私有模擬實例啟動時套用量化地面測距和垂直速度上限。設定與讀回任一失敗就不建立 Hover。接地真值用於分析降落耗時，控制器仍由 PX4 判斷落地與上鎖。見[機載任務說明](../../MISSIONS.md#本機-px4-閉環驗證)。
 
 hover/forward 舊決策分支已移除。已部署舊 JSON 未含 recipe 時，只按 forward_distance_m 解析一次任務種類，
 不另保留執行器；現行設定明示 recipe。歷史姿態起飛設定仍有使用與回歸責任，保留其爬升控制，

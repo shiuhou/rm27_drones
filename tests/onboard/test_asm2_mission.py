@@ -1,11 +1,29 @@
 """Physical acceptance is independent of PX4 position and the route's own success bit."""
 import math
+import subprocess
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from onboard.python import actions as a
 from onboard.python.mission_cli import config_for
+from rm27.experiments import asm2_mission as asm2
 from rm27.experiments.asm2_mission import flight_quality, holds, truth_sample, validate_route
+
+
+def test_private_sitl_setup_sets_controller_limit_without_changing_land_speed(tmp_path, monkeypatch):
+    runtime = SimpleNamespace(binary=tmp_path/"px4")
+    run = Mock()
+    monkeypatch.setattr(subprocess, "run", run)
+    asm2._configure_simulator(runtime, tmp_path, .02)
+    commands = [c.args[0] for c in run.call_args_list]
+    assert all(c[:3] == [tmp_path/"px4-param", "--instance", str(asm2.INSTANCE)] for c in commands)
+    assert [c[3:] for c in commands] == [
+        ["set", "EKF2_MIN_RNG", "0.02"], ["compare", "EKF2_MIN_RNG", "0.02"],
+        ["set", "MPC_Z_VEL_MAX_DN", "0.7"], ["compare", "MPC_Z_VEL_MAX_DN", "0.7"],
+        ["show", "-a"]]
+    assert all(c.kwargs["check"] for c in run.call_args_list)
 
 
 def test_map_requires_explicit_opt_in_on_the_mapped_route_only():

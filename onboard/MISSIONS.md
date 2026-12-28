@@ -154,6 +154,10 @@ export PYTHONPATH="$PWD/artifacts/exports/ceo5060-px4-asm2-20261202/runtime:$PWD
 
 報表的 `initial_wait_s` 從爬升指令開始，到第一次允許推進配方為止。SIH 從 CLIMB 開始，包含首次保持前的收斂時間。ASM2 用機載起飛決策，另列從解鎖至模型離地的 `arm_to_lift_s`。比較飛行時請分開看這兩段時間。
 
+**ASM2 降落時間**　用 `onboard/mission compare <舊架次> <新架次>` 比較相同配方。從首次進入 LAND 算起，`descent_s` 量到模型最後一次接地，`contact_to_disarm_s` 量接地至飛控上鎖。兩者相加得到 `land_to_disarm_s`。`land_to_confirmation_s` 量到程式收到落地和上鎖兩項確認，缺任一項就不報完成時間。光流失效也可能觸發降落，任務是否完成另看 `passed`。
+
+此後端在解鎖前設定並讀回 `EKF2_MIN_RNG` 和 `MPC_Z_VEL_MAX_DN`。後者為 0.70 m/s，讓接地後的位置誤差能繼續降低推力。實際著陸指令仍由 `MPC_LAND_SPEED=0.10` m/s 決定。這個上限也適用於該模擬實例的 Offboard 垂直控制。查看 `parameters.txt` 和 ULog 核對生效值，`px4/launch.json` 只列啟動值。實機與 SIH 不套用此設定。
+
 #### 完整往返驗證
 
 需要直接指定編譯目錄時沿用以下入口。一次只啟動一個本機 SIH 程序，UDP 固定在 loopback。改用 `--recipe custom` 可檢查等價的七動作序列。
