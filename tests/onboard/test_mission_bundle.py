@@ -6,15 +6,12 @@ import sys
 import os
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
 def test_verify_binds_selected_recipe_to_manifest(tmp_path):
-    for name in ("simple_hover.py", "mission_steps.py", "mission_replay.py"):
-        shutil.copy(ROOT/"onboard/python"/name, tmp_path)
-    shutil.copy(ROOT/"deploy/rk3576/mission", tmp_path)
-    for name in ("ground_flow_hover", "forward_hover", "green_standoff", "roundtrip"):
-        shutil.copy(ROOT/f"configs/rk3576/{name}.json", tmp_path)
+    from onboard.python.mission_cli import main
+
+    tmp_path = tmp_path/"bundle"
+    assert main(["bundle", "--output", str(tmp_path)]) == 0
+    assert not list(tmp_path.glob("flight.*"))
     manifest = tmp_path/"SHA256SUMS"
 
     def seal():
@@ -26,10 +23,21 @@ def test_verify_binds_selected_recipe_to_manifest(tmp_path):
         return subprocess.run(["bash", "mission", recipe, "verify"], cwd=tmp_path, env=env,
                               text=True, capture_output=True, timeout=10)
 
-    seal()
-    for name in ("roundtrip", "hover", "forward", "green_standoff"):
+    adapter = tmp_path/"mission_mavlink.py"
+    adapter.rename(tmp_path/"hidden")
+    assert verify("hover").returncode != 0
+    (tmp_path/"hidden").rename(adapter)
+    for name in ("roundtrip", "hover", "forward", "green_standoff", "custom", "waypoints"):
         result = verify(name)
         assert result.returncode == 0, result.stderr
+    action_file = tmp_path/"actions.py"
+    action_file.write_bytes(action_file.read_bytes() + b" ")
+    assert verify("custom").returncode != 0
+    seal()
+    manifest.write_text("".join(line for line in manifest.read_text().splitlines(True)
+                                if not line.endswith("  actions.py\n")))
+    assert verify("hover").returncode != 0
+    seal()
     target = tmp_path/"roundtrip.json"
     original = target.read_bytes()
     target.unlink()

@@ -14,7 +14,11 @@
 [ROADMAP](.agents/docs/ROADMAP.md)。下列 PC 命令從總倉根目錄執行。
 
 
-[任務設計、指令、即時狀態與資料位置](MISSIONS.md)
+## 位置任務快速入口
+
+先執行 `onboard/mission list` 和 `onboard/mission check custom`，再用 `onboard/mission simulate custom`。三條命令都在電腦上執行。修改 [custom.json](../configs/rk3576/custom.json) 的動作順序，或參考 [waypoints.json](../configs/rk3576/waypoints.json) 組合航向、定點與高度變化。
+
+[任務設計、調參、即時狀態與資料位置](MISSIONS.md) · [閉環驗證](MISSIONS.md#本機-px4-閉環驗證) · [唯讀 Non-RL 參考回放](MISSIONS.md#non-rl-互相參考與接入)
 
 ## 視覺組原碼導讀與本機審閱
 

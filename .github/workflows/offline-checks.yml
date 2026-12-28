@@ -44,5 +44,8 @@ jobs:
           python -B -m pytest -q \
             tests/onboard/test_mission_steps.py tests/onboard/test_simple_hover.py \
             tests/onboard/test_mission_report.py tests/onboard/test_mission_bundle.py \
+            tests/onboard/test_position_actions.py tests/onboard/test_mission_workbench.py \
+            tests/onboard/test_mission_shadow.py tests/onboard/test_asm2_mission.py \
+            tests/onboard/test_sih_roundtrip.py \
             tests/test_episode_evidence.py \
             tests/test_sensor_timeline.py::test_sensor_join_respects_delivery_time_and_origin

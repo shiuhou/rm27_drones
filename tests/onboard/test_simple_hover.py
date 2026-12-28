@@ -69,19 +69,44 @@ def test_takeover_stops_transmission():
     assert not f.link.mav.mock_calls
 
 
-def test_heartbeat_batch_cannot_hide_loss_of_authority():
+@pytest.mark.parametrize("phase", ["WAIT_OFFBOARD", "ARM", "CLIMB_ATTITUDE"])
+def test_heartbeat_batch_cannot_hide_loss_of_authority(phase):
     f = flight()
-    climb(f)
+    sample(f, 0, "POSCTL", False)
+    sample(f, 1.15, "POSCTL", False)
+    if phase != "WAIT_OFFBOARD":
+        sample(f, 1.2, armed=False)
+    if phase == "CLIMB_ATTITUDE":
+        sample(f, 1.25)
+    assert f.phase == phase
     f.link.mav.reset_mock()
-    msg = Mock(base_mode=M.MAV_MODE_FLAG_SAFETY_ARMED, autopilot=M.MAV_AUTOPILOT_PX4)
+    base_mode = M.MAV_MODE_FLAG_SAFETY_ARMED if phase == "CLIMB_ATTITUDE" else 0
+    msg = Mock(base_mode=base_mode, autopilot=M.MAV_AUTOPILOT_PX4)
     msg.get_srcSystem.return_value, msg.get_srcComponent.return_value = f.target
     msg.get_type.return_value = "HEARTBEAT"
-    for mode in (3, 6):
+    for mode in (6, 3, 6):
         msg.custom_mode = mode << 16
         f.receive(msg, 1.4)
     f.tick(1.4)
     assert f.phase == "TAKEOVER"
     assert not f.link.mav.mock_calls
+
+
+def test_armed_to_disarmed_during_arm_wait_does_not_launch_on_later_heartbeat():
+    f = flight()
+    sample(f, 0, "POSCTL", False)
+    sample(f, 1.15, "POSCTL", False)
+    sample(f, 1.2, armed=False)
+    assert f.phase == "ARM"
+    f.link.mav.reset_mock()
+    msg = Mock(autopilot=M.MAV_AUTOPILOT_PX4, custom_mode=6 << 16)
+    msg.get_srcSystem.return_value, msg.get_srcComponent.return_value = f.target
+    msg.get_type.return_value = "HEARTBEAT"
+    for armed in (True, False, True):
+        msg.base_mode = M.MAV_MODE_FLAG_SAFETY_ARMED if armed else 0
+        f.receive(msg, 1.21)
+    f.tick(1.21)
+    assert f.phase == "ABORT" and not f.link.mav.mock_calls
 
 
 def test_landing_needs_fresh_confirmation_from_both_sources():
@@ -432,7 +457,7 @@ def land_ack(f, now, result, **fields):
 @pytest.mark.parametrize("case", ["denied", "absent", "in_progress", "wrong_target", "takeover", "accepted"])
 def test_landed_does_not_prove_automatic_completion(case):
     f = flight()
-    f.recipe_runtime = SimpleNamespace(terminal=SimpleNamespace(success=True), phase="LAND")
+    f.recipe_runtime = SimpleNamespace(terminal=SimpleNamespace(success=True), phase="LAND", turns=False)
     land_ack(f, .9, M.MAV_RESULT_ACCEPTED)
     f.change("LAND", 1.)
     sample(f, 1.)
@@ -573,3 +598,69 @@ def test_disabled_execution_cannot_return_a_successful_passive_exit(monkeypatch,
     assert exc.value.code == 2
     link.assert_not_called()
     assert not list(tmp_path.iterdir())
+
+
+def test_four_topic_polling_keeps_fresh_fusion_without_extending_ttl():
+    """A complete shell reply must not occupy its full missing-reply timeout."""
+    f = Hover(Mock(), json.loads(CONFIG.with_name("roundtrip.json").read_text()), 0, False)
+    last = None
+    checks = []
+    for tick in range(280):
+        now = tick * .052
+        f.query(now)
+        if f.query_index != last:
+            last = f.query_index
+            field = tuple(f.topics)[(last-1) % len(f.topics)]
+            stamp = 50_000_000 + int(now * 1e6)
+            value = str(stamp - 220_000) if field == "time_last_fuse" else (
+                "False" if field == "local_position_invalid" else "True")
+            body = (f"TOPIC: {f.topics[field]}\n timestamp: {stamp} (0.01 seconds ago)\n"
+                    f" {field}: {value}\n xy_reset_counter: 2\n offboard_control_signal_lost: False\n").encode()
+            for i in range(0, len(body), 70):
+                data = body[i:i+70]
+                f.receive(SimpleNamespace(get_type=lambda: "SERIAL_CONTROL", get_srcSystem=lambda: f.target[0],
+                          get_srcComponent=lambda: f.target[1], device=M.SERIAL_CONTROL_DEV_SHELL,
+                          flags=M.SERIAL_CONTROL_FLAG_REPLY, count=len(data), data=data), now + .04)
+        if now > 5:
+            checks.append(f.snapshot(now)["flow_healthy_in_flight"])
+    assert all(checks)
+    assert not f.snapshot(f.fuse_advanced_at + 2.001)["flow_healthy_in_flight"]
+    f.query(now + .6)
+    index = f.query_index
+    f.query(now + .9)
+    assert f.query_index == index  # no overlapping requests while a reply is missing
+
+
+def test_old_or_incomplete_topic_cannot_renew_a_fusion():
+    f = Hover(Mock(), json.loads(CONFIG.with_name("roundtrip.json").read_text()), 0, False)
+    def packet(now, stamp, fuse):
+        f.query_index, f.query_at, f.buffer, f.reply_complete = 3, now, b"", False
+        f._topic_reply((f"TOPIC: estimator_aid_src_optical_flow\n timestamp: {stamp} (0.01 seconds ago)\n"
+                        f" time_last_fuse: {fuse}\n").encode())
+
+    packet(1., 1_000_000, 900_000)
+    packet(2., 2_000_000, 1_900_000)
+    assert f.fuse_advanced_at == pytest.approx(1.89)
+    packet(3., 2_000_000, 1_900_000)
+    packet(4., 1_000_000, 900_000)
+    packet(4.5, 4_500_000, 1_900_000)
+    assert f.fuse_advanced_at == pytest.approx(1.89)
+    packet(5., 5_000_000, 7_000_000)
+    assert f.fuse_advanced_at is None and f.last_fuse == 7_000_000 and f.fuse_peak == 1_900_000
+    packet(6., 6_000_000, 1_000_000)
+    assert f.fuse_advanced_at is None and f.last_fuse == 1_000_000 and f.fuse_peak == 1_900_000
+    packet(6.5, 6_500_000, 1_900_000)
+    assert f.fuse_advanced_at is None
+    packet(7., 7_000_000, 6_800_000)
+    assert f.fuse_advanced_at == pytest.approx(6.79)
+    packet(8., 8_000_000, True)
+    assert f.fuse_advanced_at == pytest.approx(6.79) and not f.reply_complete
+
+
+def test_payloads_stay_in_their_own_listener_reply():
+    from onboard.python.mission_mavlink import topic_fields
+
+    reply = b"TOPIC: vehicle_local_position\r\n timestamp: 90000 (0.001 seconds ago)\r\n xy_valid: True\r\n"
+    assert topic_fields(reply + b" xy_reset_counter: 8", "vehicle_local_position")[2] == {"xy_valid": True}
+    assert topic_fields(reply + b"TOPIC: other\n xy_reset_counter: 3\n", "vehicle_local_position")[2] == {"xy_valid": True}
+    assert not topic_fields(reply.replace(b"0.001", b"1.2.3"), "vehicle_local_position")

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "$0")"
-usage() { echo 'mission {hover|forward|roundtrip|green_standoff} {verify|status|check|dry-run|run --execute}' >&2; exit 2; }
+usage() { echo 'mission {hover|forward|roundtrip|green_standoff|custom|waypoints} {verify|status|check|dry-run|run --execute}' >&2; exit 2; }
 case ${1:-} in
   hover) cfg=ground_flow_hover.json ;;
   forward) cfg=forward_hover.json ;;
-  roundtrip|green_standoff) cfg=$1.json ;;
+  roundtrip|green_standoff|custom|waypoints) cfg=$1.json ;;
   *) usage ;;
 esac
 action=${2:-}
@@ -18,7 +18,7 @@ else
   [[ $# == 2 ]] || usage
 fi
 [[ -f SHA256SUMS && ! -L SHA256SUMS ]] || { echo "缺少一般檔 SHA256SUMS" >&2; exit 1; }
-for member in mission simple_hover.py mission_steps.py mission_replay.py "$cfg"; do
+for member in mission simple_hover.py mission_mavlink.py mission_log.py actions.py mission_steps.py mission_replay.py "$cfg"; do
   if [[ ! -f "$member" || -L "$member" ]] ||
       ! awk -v name="$member" 'substr($0, 67) == name && substr($0, 65, 2) ~ /^ [ *]$/ {n++}
                                END {exit n != 1}' SHA256SUMS; then
@@ -37,13 +37,8 @@ from simple_hover import recipe_name, validate_config
 
 cfg = json.loads(Path(sys.argv[1]).read_text())
 validate_config(cfg)
-if recipe_name(cfg) != sys.argv[2]:
+if recipe_name(cfg) != ("custom" if sys.argv[2] == "waypoints" else sys.argv[2]):
     raise SystemExit("配方與指定任務不符")
-if not isinstance(cfg.get("device"), str) or not cfg["device"].strip():
-    raise SystemExit("缺少裝置設定")
-for key in ("system_id", "component_id", "baud"):
-    if type(cfg.get(key)) is not int or cfg[key] <= 0:
-        raise SystemExit(f"無效的 {key}")
 PY
 echo "任務 $1 | 版本 $(sha256sum SHA256SUMS | cut -c1-12)"
 case $action in

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import select
 import socket
 import struct
 import subprocess
@@ -93,6 +94,13 @@ def virtual_uart(tmp_path):
             os.close(fd)
         except OSError:
             pass
+
+
+def deliver_uart(link, master, packet):
+    # PTY delivery can lag a successful write. Keep FlightLink.poll nonblocking.
+    assert os.write(master, packet) == len(packet)
+    assert select.select([link.sock.fd], [], [], 1)[0]
+    link.poll()
 
 
 def test_identity_profile_binds_reviewed_script_mission_and_typed_subset():
@@ -480,34 +488,41 @@ def test_source_clock_reset_forward_jump_and_wrap_invalidate_epoch(udp_link, ini
     assert link.identity_status(100.1)["firmware"] is None
 
 
-def test_uart_fragmented_concatenated_frames_crc_and_tx_gate(virtual_uart):
+@pytest.mark.parametrize("read_size", [4096, 7])
+def test_uart_fragmented_concatenated_frames_crc_and_tx_gate(virtual_uart, read_size):
     config, fds = virtual_uart
     with FlightLink(config, settings(), admission=profile()) as link:
         packet = b"".join(identity_frames())
         for cut in (packet[:3], packet[3:19], packet[19:45], packet[45:]):
-            os.write(fds[0], cut)
-            link.poll()
+            deliver_uart(link, fds[0], cut)
         assert link.identity_status(time.monotonic())["status"] == "PASS"
         position = wire(mav.MAVLink_local_position_ned_message(10, 1, 2, -3, 0, 0, 0))
         damaged = bytearray(position)
         damaged[-1] ^= 1
-        os.write(fds[0], damaged + position)
-        link.poll()
+        deliver_uart(link, fds[0], damaged + position)
         assert link.state().position == (1, 2, -3) and link.rejected > 0
         link.request_identity(time.monotonic())
-        messages = mav.MAVLink(None).parse_buffer(os.read(fds[0], 4096))
-        assert len(messages) == 3 and messages[0].command == mav.MAV_CMD_REQUEST_MESSAGE
+        # A PTY is a byte stream. A single read can split even one MAVLink frame.
+        parser, messages = mav.MAVLink(None), []
+        deadline = time.monotonic() + 1
+        while len(messages) < 3:
+            remaining = deadline - time.monotonic()
+            assert remaining > 0 and select.select([fds[0]], [], [], remaining)[0]
+            messages.extend(parser.parse_buffer(os.read(fds[0], read_size)) or [])
+        assert [m.get_type() for m in messages] == ["COMMAND_LONG", "PARAM_REQUEST_READ", "PARAM_REQUEST_READ"]
+        assert messages[0].command == mav.MAV_CMD_REQUEST_MESSAGE
+        assert messages[0].param1 == mav.MAVLINK_MSG_ID_AUTOPILOT_VERSION
+        assert [m.param_id for m in messages[1:]] == ["TEST_INT", "TEST_REAL"]
         assert not link.send(mav.MAVLink_param_set_message(1, 1, b"TEST_INT", 0., mav.MAV_PARAM_TYPE_INT32))
+        assert not select.select([fds[0]], [], [], 0)[0]
 
 
 def test_uart_disconnect_reconnect_discards_old_parser_state_heartbeat_and_identity(virtual_uart):
     config, fds = virtual_uart
     with FlightLink(config, settings(), admission=profile()) as link:
-        os.write(fds[0], b"".join(identity_frames()))
-        link.poll()
+        deliver_uart(link, fds[0], b"".join(identity_frames()))
         assert link.identity_status(time.monotonic())["status"] == "PASS"
-        os.write(fds[0], wire(heartbeat())[:5])
-        link.poll()
+        deliver_uart(link, fds[0], wire(heartbeat())[:5])
         os.close(fds.pop(0))
         link.poll()
         assert link.sock is None and link.heartbeat is None and link.epoch == 1
@@ -520,11 +535,9 @@ def test_uart_disconnect_reconnect_discards_old_parser_state_heartbeat_and_ident
         link.last_reconnect_s -= 1
         link.poll()
         assert link.reconnects == 1 and link.epoch == 1
-        os.write(master, wire(mav.MAVLink_local_position_ned_message(100, 9, 9, 9, 0, 0, 0)))
-        link.poll()
+        deliver_uart(link, master, wire(mav.MAVLink_local_position_ned_message(100, 9, 9, 9, 0, 0, 0)))
         assert not link.state().receipts  # Data cannot re-enter without a new identified heartbeat.
-        os.write(master, b"".join(identity_frames()))
-        link.poll()
+        deliver_uart(link, master, b"".join(identity_frames()))
         assert link.identity_status(time.monotonic())["status"] == "PASS"
         assert link.identity_status(time.monotonic())["epoch"] == 1
         with pytest.raises(BlockingIOError):
@@ -534,8 +547,7 @@ def test_uart_disconnect_reconnect_discards_old_parser_state_heartbeat_and_ident
 def test_uart_partial_write_fails_and_invalidates_epoch_without_retransmission(virtual_uart, monkeypatch):
     config, fds = virtual_uart
     with FlightLink(config, settings(), admission=profile()) as link:
-        os.write(fds[0], b"".join(identity_frames()))
-        link.poll()
+        deliver_uart(link, fds[0], b"".join(identity_frames()))
         actual_write = os.write
         writes = []
 

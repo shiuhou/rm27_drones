@@ -1,0 +1,28 @@
+{
+  "execution_enabled": false,
+  "device": "/dev/ttyS6",
+  "baud": 921600,
+  "system_id": 1,
+  "component_id": 1,
+  "min_battery_voltage_v": 6.6,
+  "max_tilt_deg": 25,
+  "mission_timeout_s": 90,
+  "ground_flow_takeoff": true,
+  "position_takeoff": true,
+  "launch_velocity_feedforward": true,
+  "recipe": "custom",
+  "actions": [
+    {"action": "takeoff", "height": 0.6},
+    {"action": "hold", "seconds": 3},
+    {"action": "move_to", "north": 0.8, "east": 0, "speed": 0.3},
+    {"action": "change_altitude", "height": 0.9, "speed": 0.15},
+    {"action": "rotate_yaw", "degrees": 90, "rate_deg_s": 30},
+    {"action": "move_relative", "forward": 0.5, "right": 0, "speed": 0.25},
+    {"action": "hold", "seconds": 3},
+    {"action": "move_to", "north": 0, "east": 0.5, "speed": 0.25},
+    {"action": "rotate_yaw", "degrees": -90, "rate_deg_s": 30},
+    {"action": "return_home", "speed": 0.25},
+    {"action": "hold", "seconds": 3},
+    {"action": "land"}
+  ]
+}

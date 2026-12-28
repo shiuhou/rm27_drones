@@ -2,17 +2,22 @@
 import argparse
 import json
 import math
-import re
 import time
+from functools import cached_property
 from pathlib import Path
 
 from pymavlink import mavutil
-try:
+if __package__:
+    from . import mission_log as log
+    from . import mission_mavlink as px4
     from .mission_steps import MissionSteps, Observation, PositionStream, RecipeInput, recipe_name, validate as validate_recipe
-except ImportError:
+else:
+    import mission_log as log
+    import mission_mavlink as px4
     from mission_steps import MissionSteps, Observation, PositionStream, RecipeInput, recipe_name, validate as validate_recipe
 
 M = mavutil.mavlink
+LandingEvidence, px4_mode = px4.LandingEvidence, px4.px4_mode
 TOPICS = {"cs_opt_flow": "estimator_status_flags", "xy_valid": "vehicle_local_position"}
 
 
@@ -21,38 +26,6 @@ def read_observation(path):
     if not isinstance(fields, dict) or fields.get("frame") != "local_ned":
         raise ValueError("observation needs an explicit local_ned frame")
     return Observation.from_record(fields)
-
-
-class LandingEvidence:
-    """Track one NAV_LAND request. Physical touchdown is checked separately."""
-
-    def __init__(self, component):
-        self.component = component
-        self.ack = None
-        self.interrupted = False
-
-    def observe(self, mode, armed):
-        if armed and mode not in ("OFFBOARD", "LAND", "AUTO LAND"):
-            self.interrupted = True
-
-    def acknowledge(self, msg):
-        if (msg.command != M.MAV_CMD_NAV_LAND or getattr(msg, "target_system", 0) not in (0, 245)
-                or getattr(msg, "target_component", 0) not in (0, self.component)):
-            return
-        # A rejection is final, even if another ACK arrives in the same batch.
-        if self.ack in (None, M.MAV_RESULT_IN_PROGRESS) or (
-                self.ack == M.MAV_RESULT_ACCEPTED and msg.result != M.MAV_RESULT_IN_PROGRESS):
-            self.ack = int(msg.result)
-
-    @property
-    def error(self):
-        if self.interrupted:
-            return "control changed during landing"
-        if self.ack in (None, M.MAV_RESULT_IN_PROGRESS):
-            return "landing command unconfirmed"
-        if self.ack != M.MAV_RESULT_ACCEPTED:
-            return f"landing rejected (MAV_RESULT {self.ack})"
-        return None
 
 
 class Hover:
@@ -65,9 +38,10 @@ class Hover:
             self.topics["time_last_fuse"] = "estimator_aid_src_optical_flow"
             self.topics["local_position_invalid"] = "failsafe_flags"
         self.arm_ack = self.status_text = self.armed_seen_at = None
-        self.pause_feedforward = None
+        self.recovering = False
         self.last_feedforward = 0.0
         self.last_fuse = self.fuse_advanced_at = self.flow_lost_at = None
+        self.fuse_peak = 0
         self.recipe_runtime = None
         self.recipe_record = None
         self.visual_observation = None
@@ -93,6 +67,10 @@ class Hover:
         self.clearance_stamp = None
         self.reason = None
         self.heartbeat_at = -math.inf
+
+    @cached_property
+    def launch(self):
+        return validate_recipe(self.cfg).launch
 
     @property
     def recipe_completed(self):
@@ -125,8 +103,7 @@ class Hover:
         kind = msg.get_type()
         values = {}
         if kind == "HEARTBEAT" and msg.autopilot == M.MAV_AUTOPILOT_PX4:
-            main_mode = (msg.custom_mode >> 16) & 0xff
-            mode = "OFFBOARD" if main_mode == 6 else mavutil.mode_string_v10(msg)
+            mode = px4_mode(msg)
             values = {"mode": mode,
                       "armed": bool(msg.base_mode & M.MAV_MODE_FLAG_SAFETY_ARMED)}
             if self.land_sent:
@@ -134,9 +111,14 @@ class Hover:
             # A later heartbeat in the same receive batch cannot restore ownership.
             if self.authority_loss is None:
                 airborne = self.phase in ("CLIMB_ATTITUDE", "HOVER_POSITION")
-                if (airborne or self.phase == "ARM") and mode != "OFFBOARD":
+                admitting = self.phase in ("PRIME_OFFBOARD", "WAIT_OFFBOARD")
+                admitted = self.samples.get("mode", (None,))[0] == "OFFBOARD"
+                was_armed = self.samples.get("armed", (False,))[0]
+                if (airborne or self.phase == "ARM" or (admitting and admitted)) and mode != "OFFBOARD":
                     self.authority_loss = ("TAKEOVER", "left OFFBOARD")
-                elif airborne and not values["armed"]:
+                elif admitting and values["armed"]:
+                    self.authority_loss = ("ABORT", "armed before request")
+                elif (airborne or (self.phase == "ARM" and was_armed)) and not values["armed"]:
                     self.authority_loss = ("ABORT", "disarmed in flight phase")
         elif kind == "COMMAND_ACK" and msg.command == M.MAV_CMD_COMPONENT_ARM_DISARM:
             self.arm_ack = int(msg.result)
@@ -167,44 +149,45 @@ class Hover:
             values["landed"] = msg.landed_state == M.MAV_LANDED_STATE_ON_GROUND
         elif (kind == "SERIAL_CONTROL" and msg.device == M.SERIAL_CONTROL_DEV_SHELL
               and msg.flags & M.SERIAL_CONTROL_FLAG_REPLY and now - self.query_at <= (0.45 if self.ground_flow else 0.4)):
-            self.buffer = (self.buffer + bytes(msg.data[:msg.count]))[-4096:]
-            field = tuple(self.topics)[(self.query_index - 1) % len(self.topics)]
-            body = self.buffer.replace(b"\r", b"").partition(f"TOPIC: {self.topics[field]}\n".encode())[2]
-            age = re.search(rb"timestamp: (\d+) \(([\d.]+) seconds ago\)", body)
-            flag = re.search(rb"(?m)^ +" + field.encode() + rb": (True|False|\d+)\r?\n", body)
-            if age and flag:
-                stamp = int(age[1])
-                observed = self.query_at - float(age[2])
-                if field == "xy_valid":
-                    reset = re.search(rb"(?m)^ +xy_reset_counter: (\d+)\n", body)
-                    if reset:
-                        self.samples["xy_reset_counter"] = int(reset[1]), observed
-                    elif self.needs_frame:
-                        # xy_valid can precede the counter by several serial packets.
-                        # Never renew a partial pair. The previous pair expires normally.
-                        if flag[1] == b"False":
-                            self.samples[field] = False, observed
-                        return
-                if field == "local_position_invalid":
-                    signal = re.search(rb"(?m)^ +offboard_control_signal_lost: (True|False)\n", body)
-                    if not signal:
-                        return
-                    self.samples["offboard_control_signal_lost"] = signal[1] == b"True", observed
-                if field == "time_last_fuse":
-                    fuse = int(flag[1])
-                    if fuse > stamp:
-                        self.fuse_advanced_at = None
-                    elif self.last_fuse is not None and 0 < self.last_fuse < fuse:
-                        # The topic's publication does not renew an old fusion.
-                        self.fuse_advanced_at = observed - (stamp - fuse) / 1e6
-                    elif fuse == 0 or (self.last_fuse is not None and fuse < self.last_fuse):
-                        self.fuse_advanced_at = None
-                    self.last_fuse = fuse
-                else:
-                    self.samples[field] = flag[1] == b"True", observed
-                self.flag_timestamp_us[field] = stamp
-                self.reply_complete = True
+            self._topic_reply(bytes(msg.data[:msg.count]))
         self.samples.update((key, (value, now)) for key, value in values.items())
+
+    def _topic_reply(self, fragment):
+        self.buffer = (self.buffer + fragment)[-4096:]
+        field = tuple(self.topics)[(self.query_index - 1) % len(self.topics)]
+        parsed = px4.topic_fields(self.buffer, self.topics[field])
+        if not parsed:
+            return
+        stamp, age, fields = parsed
+        if field not in fields or stamp <= self.flag_timestamp_us.get(field, 0):
+            return  # A cached publication cannot renew receipt age.
+        observed = self.query_at - age
+        if field == "xy_valid":
+            if "xy_reset_counter" in fields:
+                self.samples["xy_reset_counter"] = fields["xy_reset_counter"], observed
+            elif self.needs_frame:
+                # The two fields can be split across several serial packets.
+                if not fields[field]:
+                    self.samples[field] = False, observed
+                return
+        if field == "local_position_invalid":
+            if "offboard_control_signal_lost" not in fields:
+                return
+            self.samples["offboard_control_signal_lost"] = fields["offboard_control_signal_lost"], observed
+        if field == "time_last_fuse":
+            # Report the raw value even on regression. Only a new, plausible
+            # high-water mark can establish recent fusion after a bad reply.
+            self.last_fuse = fuse = fields[field]
+            if not fuse or not self.fuse_peak <= fuse <= stamp:
+                self.fuse_advanced_at = None
+            elif fuse > self.fuse_peak:
+                if self.fuse_peak:
+                    self.fuse_advanced_at = observed - (stamp - fuse) / 1e6
+                self.fuse_peak = fuse
+        else:
+            self.samples[field] = fields[field], observed
+        self.flag_timestamp_us[field] = stamp
+        self.reply_complete = True
 
     def snapshot(self, now):
         row = {key: self.get(key, now, 2 if key in ("mode", "armed", "batt_v") else 1.0 if key in TOPICS else 0.75)
@@ -227,6 +210,8 @@ class Hover:
                 (row["cs_opt_flow"] is None and last_flow_flag is True and fusion_advancing
                  and self.last_fuse is not None
                  and self.last_fuse > self.flag_timestamp_us.get("cs_opt_flow", math.inf)))
+        if self.recipe_runtime and self.recipe_runtime.turns:
+            row.update(target_yaw=self.recipe_runtime.heading, measured_yaw=self.get("yaw", now))
         raw = row["dist_m"]
         row["range_at_floor"] = None if raw is None else raw <= 0.02
         # Bench measurements cover raw 4–13 cm (ruler 6–15 cm).
@@ -242,6 +227,27 @@ class Hover:
                     subphase=self.recipe_runtime.phase if self.recipe_runtime else self.phase,
                     sample_ages={key: now-stamp for key, (_, stamp) in self.samples.items()},
                     floor_lift=self.floor_lift, up_m_s=self.get("up_m_s", now, 0.3), flag_timestamp_us=dict(self.flag_timestamp_us))
+
+    def trace_row(self, now):
+        row = self.snapshot(now)
+        age = None if self.fuse_advanced_at is None else now - self.fuse_advanced_at
+        row.update(reason=self.reason, fusion_age_s=age, ground_z=getattr(self, "ground_z", None))
+        if self.ground_flow and self.cfg.get("position_takeoff") is True and self.recipe_record:
+            row.update(reference_format="position-v1", flow_limited=self.flow_lost_at is not None)
+            if self.last_output:
+                row["last_output"] = dict(self.last_output, target_yaw=self.recipe_runtime.heading)
+        if self.phase == "PREFLIGHT":
+            row["waiting"] = ", ".join(self.blockers(row, now))
+        elif self.phase == "ARM" and self.armed_seen_at is not None:
+            row["waiting"] = "解鎖後位置確認"
+        elif self.recipe_record and not self.recipe_record["input"]["advance"]:
+            if self.ground_flow and not row["flow_healthy_in_flight"]:
+                row["waiting"] = "光流融合"
+            elif self.goal[2] != self.final_z and not self.recipe_runtime.altitude_changed:
+                row["waiting"] = "爬升中"
+            else:
+                row["waiting"] = "高度或連續停留"
+        return row
 
     def blockers(self, row, now=None):
         checks = {
@@ -295,7 +301,8 @@ class Hover:
                 value = f"{value:.2f}"
             return f"{value}({age:.1f}s)"
         fuse_age = "未知" if self.fuse_advanced_at is None else f"{now-self.fuse_advanced_at:.1f}s"
-        return (f"{self.phase} | {reading('mode')} armed={reading('armed')} "
+        phase = row["subphase"] if self.phase == "HOVER_POSITION" else self.phase
+        return (f"{phase} | {reading('mode')} armed={reading('armed')} "
                 f"V={reading('batt_v')} ToF_m={reading('dist_m')} "
                 f"flow={reading('cs_opt_flow')} xy={reading('xy_valid')} 融合更新距今={fuse_age}")
 
@@ -315,24 +322,27 @@ class Hover:
 
     def send_position(self, now, climb_feedforward=0.0):
         self.last_feedforward = climb_feedforward
-        self.link.mav.set_position_target_local_ned_send(
-            self.ms(now), *self.target, M.MAV_FRAME_LOCAL_NED, 0x9D8 if climb_feedforward else 0x9F8,
-            *self.goal, 0, 0, -climb_feedforward, 0, 0, 0, self.yaw, 0)
+        yaw = self.recipe_runtime.heading if self.recipe_runtime else self.yaw
+        px4.position(self.link, self.target, self.ms(now), self.goal, yaw, climb_feedforward)
         self.last_output = dict(t=self.ms(now)/1000, kind="position", target_ned=self.goal,
                                 velocity_ned=(0, 0, -climb_feedforward) if climb_feedforward else None,
                                 sent=True)
+        if self.recipe_runtime and self.recipe_runtime.turns:
+            self.last_output["target_yaw"] = yaw
 
     def ms(self, now):
         return int((now - self.start) * 1000)
 
     def query(self, now):
-        interval = 0.45 if self.ground_flow else (0.20 if self.reply_complete else 0.40)
+        # Four 450 ms timeouts plus the estimator delay can exhaust the 2 s
+        # fusion lifetime. Advance sooner only after a complete requested value.
+        if self.ground_flow:
+            interval = .25 if self.reply_complete else .45
+        else:
+            interval = .20 if self.reply_complete else .40
         if now - self.query_at >= interval:
             topic = tuple(self.topics.values())[self.query_index % len(self.topics)]
-            data = f"\nlistener {topic} -n 1\n".encode()
-            self.link.mav.serial_control_send(M.SERIAL_CONTROL_DEV_SHELL,
-                                             M.SERIAL_CONTROL_FLAG_RESPOND, 0, 0,
-                                             len(data), data.ljust(70, b"\0"))
+            px4.query_topic(self.link, topic)
             self.query_index += 1
             self.query_at, self.buffer = now, b""
             self.reply_complete = False
@@ -377,7 +387,7 @@ class Hover:
             self.change("ABORT", now, "disarmed in flight phase")
             return
         if self.phase != "LAND" and now - self.heartbeat_at >= 1:
-            self.link.mav.heartbeat_send(M.MAV_TYPE_ONBOARD_CONTROLLER, M.MAV_AUTOPILOT_INVALID, 0, 0, 0)
+            px4.heartbeat(self.link)
             self.heartbeat_at = now
         unsafe = (row["batt_v"] is None or row["batt_v"] < cfg["min_battery_voltage_v"]
                   or row["tilt_deg"] is None or row["tilt_deg"] > cfg["max_tilt_deg"])
@@ -425,7 +435,7 @@ class Hover:
             if self.phase != "ARM":
                 pass
             elif armed and cfg.get("position_takeoff") is True:
-                self.final_z = self.ground_z - cfg["target_height_m"]
+                self.final_z = self.ground_z - self.launch.height
                 self.reference_at = now
                 self.floor_lift = False
                 self.change("HOVER_POSITION", now)
@@ -437,179 +447,188 @@ class Hover:
             else:
                 self.ground_setpoint(now)
         elif self.phase == "CLIMB_ATTITUDE":
-            pos, distance = row["pos_ned"], row["dist_m"]
-            up = self.get("up_m_s", now, 0.3)
-            if pos is None or distance is None or up is None:
-                self.change("LAND", now, "climb telemetry unavailable")
-            elif max(distance, self.ground_z - pos[2]) + max(0, up) * 0.4 >= min(cfg.get("pre_handoff_ceiling_m", 0.40), cfg["target_height_m"]):
-                self.change("LAND", now, "climb height margin exhausted")
-            elif elapsed >= cfg["climb_timeout_s"]:
-                self.change("LAND", now, "flow transition timeout")
-            else:
-                self.query(now)
-                distance, pos = row["dist_m"], row["pos_ned"]
-                stamp = self.samples["dist_m"][1]
-                if distance < 0.04:
-                    self.clearance_stamp = None
-                elif self.clearance_stamp is None:
-                    self.clearance_stamp = stamp
-                clearance_confirmed = self.clearance_stamp is not None and stamp > self.clearance_stamp
-                continuous = cfg.get("continuous_climb") is True
-                if not continuous and "launch_thrust_start" in cfg and self.floor_lift:
-                    start = cfg["launch_thrust_start"]
-                    cap = cfg["climb_thrust_max"]
-                    duration = cfg.get("launch_ramp_s", 3.0)
-                    if distance < 0.10 and elapsed < duration:
-                        self.attitude(now, start + (cap - start) * elapsed / duration)
-                        return
-                    self.floor_lift = False
-                    self.launch_transfer = True
+            self._attitude_climb(now, row, elapsed)
+        if self.phase == "HOVER_POSITION":
+            self._position_step(now, row, estimation_ok)
+        if self.phase == "LAND":
+            self._landing_step(now, mode, armed)
+
+    def _attitude_climb(self, now, row, elapsed):
+        """Legacy thrust profiles only. Ground-flow recipes bypass this stage."""
+        cfg = self.cfg
+        pos, distance = row["pos_ned"], row["dist_m"]
+        up = self.get("up_m_s", now, 0.3)
+        if pos is None or distance is None or up is None:
+            self.change("LAND", now, "climb telemetry unavailable")
+        elif max(distance, self.ground_z - pos[2]) + max(0, up) * 0.4 >= min(cfg.get("pre_handoff_ceiling_m", 0.40), self.launch.height):
+            self.change("LAND", now, "climb height margin exhausted")
+        elif elapsed >= cfg["climb_timeout_s"]:
+            self.change("LAND", now, "flow transition timeout")
+        else:
+            self.query(now)
+            stamp = self.samples["dist_m"][1]
+            if distance < 0.04:
+                self.clearance_stamp = None
+            elif self.clearance_stamp is None:
+                self.clearance_stamp = stamp
+            clearance_confirmed = self.clearance_stamp is not None and stamp > self.clearance_stamp
+            continuous = cfg.get("continuous_climb") is True
+            if not continuous and "launch_thrust_start" in cfg and self.floor_lift:
+                start = cfg["launch_thrust_start"]
+                cap = cfg["climb_thrust_max"]
+                duration = cfg.get("launch_ramp_s", 3.0)
+                if distance < 0.10 and elapsed < duration:
+                    self.attitude(now, start + (cap - start) * elapsed / duration)
+                    return
+                self.floor_lift = False
+                self.launch_transfer = True
+                self.control_at = now
+            valid = (row["range_at_floor"] is False and distance >= cfg["transition_distance_m"]
+                     and pos is not None and row["cs_opt_flow"] and row["xy_valid"])
+            if not valid:
+                self.stable_at = None
+            elif self.stable_at is None:
+                self.stable_at = now
+            elif now - self.stable_at >= 0.2 and (not self.floor_lift or clearance_confirmed):
+                self.floor_lift = False
+                self.goal = tuple(pos)
+                self.final_z = self.ground_z - self.launch.height
+                self.reference_at = now
+                self.change("HOVER_POSITION", now)
+            if self.phase == "CLIMB_ATTITUDE":
+                initial, cap = cfg["climb_thrust_init"], cfg["climb_thrust_max"]
+                ramp = initial + (cap - initial) * min(1, elapsed / 2)
+                # Approach the staging height with a diminishing vertical speed demand.
+                remaining = 0.30 - distance
+                # Taper within a stopping-distance envelope (0.5 m/s² nominal).
+                desired_up = min(0.12, 0.08 * elapsed, math.sqrt(max(0.0, 2 * 0.5 * remaining)))
+                if remaining < 0:
+                    desired_up = max(-0.12, 1.5 * remaining)
+                if continuous:
+                    dt = max(0, min(0.1, now - getattr(self, "control_at", self.entered)))
                     self.control_at = now
-                valid = (row["range_at_floor"] is False and distance >= cfg["transition_distance_m"]
-                         and pos is not None and row["cs_opt_flow"] and row["xy_valid"])
-                if not valid:
-                    self.stable_at = None
-                elif self.stable_at is None:
-                    self.stable_at = now
-                elif now - self.stable_at >= 0.2 and (not self.floor_lift or clearance_confirmed):
-                    self.floor_lift = False
-                    self.goal = tuple(pos)
-                    self.final_z = self.ground_z - cfg["target_height_m"]
-                    self.reference_at = now
-                    self.change("HOVER_POSITION", now)
-                if self.phase == "CLIMB_ATTITUDE":
-                    initial, cap = cfg["climb_thrust_init"], cfg["climb_thrust_max"]
-                    ramp = initial + (cap - initial) * min(1, elapsed / 2)
-                    # Approach the staging height with a diminishing vertical speed demand.
-                    remaining = 0.30 - distance
-                    # Taper within a stopping-distance envelope (0.5 m/s² nominal).
-                    desired_up = min(0.12, 0.08 * elapsed, math.sqrt(max(0.0, 2 * 0.5 * remaining)))
-                    if remaining < 0:
-                        desired_up = max(-0.12, 1.5 * remaining)
-                    if continuous:
-                        dt = max(0, min(0.1, now - getattr(self, "control_at", self.entered)))
-                        self.control_at = now
-                        if clearance_confirmed:
-                            self.floor_lift = False
-                        max_rise = (cap - cfg["launch_thrust_start"]) / cfg["launch_ramp_s"]
-                        rate = max(-0.15, min(max_rise, desired_up - up))
-                        command = self.thrust + rate * dt
-                        self.attitude(now, max(cfg["launch_thrust_start"], min(cap, command)))
+                    if clearance_confirmed:
+                        self.floor_lift = False
+                    max_rise = (cap - cfg["launch_thrust_start"]) / cfg["launch_ramp_s"]
+                    rate = max(-0.15, min(max_rise, desired_up - up))
+                    command = self.thrust + rate * dt
+                    self.attitude(now, max(cfg["launch_thrust_start"], min(cap, command)))
+                    return
+                demand = initial + 0.10 * (desired_up - up)
+                # Accumulate lift bias slowly to support the actual vehicle weight.
+                dt = max(0, min(0.1, now - getattr(self, "control_at", now)))
+                self.control_at = now
+                bias = getattr(self, "lift_bias", 0.0)
+                candidate = max(-0.06, min(cap - initial, bias + 0.09 * (desired_up - up) * dt))
+                if initial - 0.08 <= demand + candidate <= ramp:
+                    bias = candidate
+                if self.floor_lift:
+                    rising = up > 0.02
+                    if clearance_confirmed:
+                        self.floor_lift = False
+                        # Match the previous thrust on transfer; velocity feedback follows.
+                        bias = max(-0.06, min(cap - initial, self.thrust - demand))
+                    else:
+                        # Build lift only while still at the floor and not rising.
+                        previous = self.thrust
+                        increment = 0.035 * dt if distance < 0.04 and not rising else 0
+                        self.attitude(now, min(ramp, previous + increment))
                         return
-                    demand = initial + 0.10 * (desired_up - up)
-                    # Accumulate lift bias slowly to support the actual vehicle weight.
-                    dt = max(0, min(0.1, now - getattr(self, "control_at", now)))
-                    self.control_at = now
-                    bias = getattr(self, "lift_bias", 0.0)
-                    candidate = max(-0.06, min(cap - initial, bias + 0.09 * (desired_up - up) * dt))
-                    if initial - 0.08 <= demand + candidate <= ramp:
-                        bias = candidate
-                    if self.floor_lift:
-                        rising = up > 0.02
-                        if clearance_confirmed:
-                            self.floor_lift = False
-                            # Match the previous thrust on transfer; velocity feedback follows.
-                            bias = max(-0.06, min(cap - initial, self.thrust - demand))
-                        else:
-                            # Build lift only while still at the floor and not rising.
-                            previous = self.thrust
-                            increment = 0.035 * dt if distance < 0.04 and not rising else 0
-                            self.attitude(now, min(ramp, previous + increment))
-                            return
-                    self.lift_bias = bias
-                    command = max(0.0, initial - 0.08, min(ramp, demand + bias))
-                    if getattr(self, "launch_transfer", False):
-                        if elapsed >= cfg.get("launch_ramp_s", 3.0) and distance < 0.10 and dt == 0:
-                            self.thrust = cap
-                        command = max(self.thrust - 0.15 * dt, min(self.thrust + 0.15 * dt, command))
-                    self.attitude(now, command)
-        if self.phase == "HOVER_POSITION" and self.ground_flow:
+                self.lift_bias = bias
+                command = max(0.0, initial - 0.08, min(ramp, demand + bias))
+                if getattr(self, "launch_transfer", False):
+                    if elapsed >= cfg.get("launch_ramp_s", 3.0) and distance < 0.10 and dt == 0:
+                        self.thrust = cap
+                    command = max(self.thrust - 0.15 * dt, min(self.thrust + 0.15 * dt, command))
+                self.attitude(now, command)
+
+    def _position_step(self, now, row, estimation_ok):
+        if self.ground_flow:
             if not estimation_ok or row["local_position_invalid"] is True or row["offboard_control_signal_lost"] is True:
                 self.change("LAND", now, "position or range unavailable")
-            else:
-                near_hover = cfg["target_height_m"] - 0.15
-                self.hover_height_reached |= max(self.ground_z - row["pos_ned"][2],
-                                                 row["dist_m"] - self.ground_distance) >= near_hover
-            if (self.phase == "HOVER_POSITION" and not row["flow_healthy_in_flight"]
-                    and (self.hover_height_reached or self.goal[2] <= self.final_z)):
+                return
+            self.hover_height_reached |= max(self.ground_z - row["pos_ned"][2],
+                                             row["dist_m"] - self.ground_distance) >= self.launch.height - .15
+            if not row["flow_healthy_in_flight"] and (self.hover_height_reached or self.goal[2] <= self.final_z):
                 if self.flow_lost_at is None:
                     self.flow_lost_at = now
                 if now - self.flow_lost_at >= 2.5:
                     self.change("LAND", now, "optical flow loss")
-            elif self.phase == "HOVER_POSITION":
-                self.flow_lost_at = None
-        if self.phase == "HOVER_POSITION":
-            pos = row["pos_ned"]
-            dt = min(0.1, now - self.reference_at)
-            self.reference_at = now
-            reference_speed = min(0.12, 0.08 * (now - self.entered))
-            if self.ground_flow:
-                # Build the initial position demand faster, then taper to hover speed.
-                reference_height = self.ground_z - self.goal[2]
-                launch_speed = max(0.12, min(0.20, 0.12 + 0.8 * (0.20 - reference_height)))
-                reference_speed = min(launch_speed, 0.20 * (now - self.entered))
-            step = reference_speed * dt
-            dz = max(-step, min(step, self.final_z - self.goal[2]))
-            self.goal = (self.goal[0], self.goal[1], self.goal[2] + dz)
-            range_in_band = (not self.ground_flow or
-                             abs(row["dist_m"] - self.ground_distance - cfg["target_height_m"]) <= 0.15)
-            recipe = recipe_name(cfg)
-            reference_ready = abs(self.goal[2] - self.final_z) < .001
-            # Hover may begin its timer as soon as measured height enters the band.
-            # Routes wait for the ascent reference before any horizontal motion.
-            if self.recipe_runtime is None:
-                home = (self.goal[0], self.goal[1], self.ground_z)
-                self.recipe_runtime = MissionSteps(cfg, home, self.yaw, now,
-                                                  self.home_reset_counter)
-            reset = self.frame_counter(now) if self.needs_frame else self.home_reset_counter
-            frame_ok = not self.needs_frame or reset is not None
-            decision, self.recipe_record = self.recipe_runtime.decide(RecipeInput(
-                now, pos, mode=mode, armed=armed, position_valid=pos is not None and frame_ok,
-                reset_counter=reset, visual=self.visual_observation,
-                position_source_ms=self.positions.stamp_ms,
-                advance=(not self.hold_interrupted and range_in_band and (recipe == "hover" or reference_ready)
-                         and pos is not None and abs(pos[2] - self.final_z) <= .15
-                         and (not self.ground_flow or row["flow_healthy_in_flight"]))))
-            self.hold_interrupted = False
-            if decision.phase == "TAKEOVER":
-                self.change("TAKEOVER", now, decision.reason)
-                return
-            self.goal = (*decision.goal[:2], self.goal[2])
-            if decision.land:
-                self.change("LAND", now, decision.reason)
+                    return
             else:
-                climb_feedforward = 0.0
-                if self.ground_flow and cfg.get("launch_velocity_feedforward") is True:
-                    ramp_speed = min(0.60, 0.20 + 0.40 * (now - self.entered))
-                    remaining_height = max(0.0, pos[2] - self.final_z)
-                    climb_feedforward = min(ramp_speed, 2.0 * remaining_height)
-                if self.flow_lost_at is not None:
-                    climb_feedforward = min(climb_feedforward, self.last_feedforward)
-                    self.pause_feedforward = climb_feedforward
-                elif self.pause_feedforward is not None:
-                    limit = self.last_feedforward + 0.4 * dt
-                    if climb_feedforward <= limit:
-                        self.pause_feedforward = None
-                    else:
-                        climb_feedforward = limit
-                self.send_position(now, climb_feedforward)
-        if self.phase == "LAND":
-            self.landing.observe(mode, armed)
-            if not self.land_sent:
-                self.link.mav.command_long_send(
-                    *self.target, M.MAV_CMD_NAV_LAND, 0, 0, 0, 0,
-                    math.nan, math.nan, math.nan, math.nan)
-                self.land_sent = True
-            if (armed is False and self.get("landed", now, 2) is True
-                    and all(self.samples[key][1] > self.entered for key in ("armed", "landed"))):
-                self.change("DONE", now, self.reason or self.landing.error)
-            elif now - self.entered >= 20:
-                self.change("ABORT", now, "landing confirmation timeout")
+                self.flow_lost_at = None
+
+        if self.recipe_runtime is None:
+            home = (*self.goal[:2], self.ground_z)
+            self.recipe_runtime = MissionSteps(self.cfg, home, self.yaw, now, self.home_reset_counter)
+        route = self.recipe_runtime
+        pos = row["pos_ned"]
+        elapsed, dt = now - self.entered, min(.1, now - self.reference_at)
+        self.reference_at = now
+        # Only the launch reference is ramped here. Subsequent altitude actions
+        # already have a bounded reference and must not be driven back to launch Z.
+        z = self.goal[2] if route.altitude_changed else self.launch.advance_z(
+            self.goal[2], self.ground_z, self.final_z, elapsed, dt, self.ground_flow)
+        check_z = z if route.altitude_changed else self.final_z
+        ready = route.recipe == "hover" or abs(z - check_z) < .001
+        if self.ground_flow:
+            ready &= (row["flow_healthy_in_flight"] and
+                      abs(row["dist_m"] - self.ground_distance - (self.ground_z - check_z)) <= .15)
+        reset = self.frame_counter(now) if self.needs_frame else self.home_reset_counter
+        decision, self.recipe_record = route.decide(RecipeInput(
+            now, pos, mode=row["mode"], armed=row["armed"],
+            position_valid=pos is not None and (not self.needs_frame or reset is not None),
+            reset_counter=reset, visual=self.visual_observation, position_source_ms=self.positions.stamp_ms,
+            measured_yaw=self.get("yaw", now) if route.turns else None,
+            advance=bool(ready and not self.hold_interrupted and pos is not None and abs(pos[2] - check_z) <= .15)))
+        self.hold_interrupted = False
+        if decision.phase == "TAKEOVER":
+            self.change("TAKEOVER", now, decision.reason)
+            return
+        self.goal = decision.goal if route.altitude_changed else (*decision.goal[:2], z)
+        if decision.land:
+            self.change("LAND", now, decision.reason)
+            return
+        self.send_position(now, self._feedforward(pos, elapsed, dt))
+
+    def _feedforward(self, pos, elapsed, dt):
+        if not self.ground_flow or self.cfg.get("launch_velocity_feedforward") is not True:
+            return 0.
+        climb, self.recovering = self.launch.velocity(
+            pos[2], self.final_z, elapsed, dt, self.last_feedforward, self.recovering,
+            self.flow_lost_at is not None, self.recipe_runtime.altitude_changed)
+        return climb
+
+    def _landing_step(self, now, mode, armed):
+        self.landing.observe(mode, armed)
+        if not self.land_sent:
+            px4.request_land(self.link, self.target)
+            self.land_sent = True
+        if (armed is False and self.get("landed", now, 2) is True
+                and all(self.samples[key][1] > self.entered for key in ("armed", "landed"))):
+            self.change("DONE", now, self.landing.error or self.reason)
+        elif now - self.entered >= 20:
+            self.change("ABORT", now, "landing confirmation timeout")
 
 
 def validate_config(cfg):
     """Validate only active controls; position takeoff has no thrust-ramp knobs."""
+    if not isinstance(cfg, dict):
+        raise ValueError("configuration must be an object")
     validate_recipe(cfg)
+    if not isinstance(cfg.get("device"), str) or not cfg["device"].strip():
+        raise ValueError("missing device")
+    for key in ("system_id", "component_id", "baud"):
+        if type(cfg.get(key)) is not int or cfg[key] <= 0 or key != "baud" and cfg[key] > 255:
+            raise ValueError(f"invalid {key}")
+    for key in ("execution_enabled", "position_takeoff", "ground_flow_takeoff", "launch_velocity_feedforward"):
+        if type(cfg.get(key, False)) is not bool:
+            raise ValueError(f"invalid {key}")
+    if "execution_enabled" not in cfg:
+        raise ValueError("missing execution_enabled")
+    if recipe_name(cfg) == "custom" and not (
+            cfg.get("position_takeoff") is True and cfg.get("ground_flow_takeoff") is True):
+        raise ValueError("custom missions require ground-flow position takeoff")
     keys = ["min_battery_voltage_v", "max_tilt_deg"]
     if cfg.get("position_takeoff") is not True:
         keys += ["climb_timeout_s", "transition_distance_m"]
@@ -646,13 +665,16 @@ def main():
     if getattr(args, "execute", False) and cfg.get("execution_enabled") is not True:
         parser.error("execution disabled by config")
     output = getattr(args, "output", None)
+    if getattr(args, "execute", False) and validate_recipe(cfg).needs_observation and args.observation is None:
+        parser.error("this route requires --observation with calibrated NED bearings")
     if output:
-        output.mkdir(parents=True, exist_ok=True)
-    if cfg.get("recipe") == "green_standoff" and getattr(args, "execute", False) and args.observation is None:
-        parser.error("green_standoff requires --observation with calibrated NED bearings")
+        try:
+            log.save_inputs(output, cfg, *log.LINK_SOURCES, __file__, allow_launcher=True)
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
     link = mavutil.mavlink_connection(cfg["device"], baud=cfg["baud"], source_system=245, source_component=191)
     flight = Hover(link, cfg, time.monotonic(), getattr(args, "execute", False))
-    trace = (output / "trace.jsonl").open("x") if output else None
+    trace = (output / "trace.jsonl").open("x", buffering=1) if output else None
     last_event = wait_state = None
     next_print = wait_start = flight.start
     try:
@@ -674,7 +696,7 @@ def main():
             flight.tick(now)
             if args.command == "status" or flight.execute:
                 row = flight.snapshot(now)
-                event = (flight.phase, row["mode"], row["armed"], flight.reason)
+                event = (flight.phase, row["subphase"], row["mode"], row["armed"], flight.reason)
                 waiting = tuple(flight.blockers(row, now)) if flight.phase == "PREFLIGHT" else ()
                 if waiting != wait_state:
                     wait_state, wait_start = waiting, now
@@ -684,7 +706,7 @@ def main():
                     print(f"{flight.status_line(row, now)} | {detail}", flush=True)
                     next_print, last_event = now + 1, event
             if trace:
-                trace.write(json.dumps(flight.snapshot(now)) + "\n")
+                trace.write(json.dumps(flight.trace_row(now), allow_nan=False) + "\n")
             if not flight.execute and now - flight.start >= seconds:
                 break
             time.sleep(max(0, now + 0.05 - time.monotonic()))
@@ -698,7 +720,7 @@ def main():
     if args.command == "status":
         return int(not result["preflight"])
     if output:
-        (output / "summary.json").write_text(json.dumps(result, indent=2) + "\n")
+        log.finish(output, result)
     if output is not None and flight.ground_flow:
         armed = {True: "已解鎖", False: "未解鎖", None: "解鎖狀態未知"}[result["armed"]]
         if not flight.execute:

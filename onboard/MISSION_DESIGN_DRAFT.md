@@ -1,6 +1,21 @@
 # RK3576 任務架構草稿
 
-本稿供逐項離線實作與審查。第一個交付目標是能用一次已錄製的起飛回答「哪個條件在哪一幀改變了指令」。現有操作及各任務設定見 [MISSIONS](MISSIONS.md)。
+## 已實作的最小架構
+
+這裡保留最初的設計推演。現行操作和驗收範圍見 [MISSIONS](MISSIONS.md)。位置任務只使用一個步驟游標，調參和組合新路線直接改 JSON。
+
+```text
+configs/rk3576/*.json → actions.parse → mission_steps.validate → Plan
+PX4 → Hover.receive → RecipeInput → MissionSteps.decide → 目標或降落決策
+      Hover.tick → mission_mavlink → PX4
+      trace_row → mission_log → monitor / report / compare / replay
+```
+
+[actions](python/actions.py) 保存動作與單位。[MissionSteps](python/mission_steps.py) 決定當前目標、轉移、超時和失鎖處置。[Hover](python/simple_hover.py) 持有連線生命週期、准入和控制輸出。主機理想跟隨和 ASM2 復用 Hover，原生 SIH 探針與離線回放復用決策。傳輸和記錄各自只有一處共用實作。
+
+[mission_shadow](python/mission_shadow.py) 沿用既有保存參考和狀態契約，檢查 Non-RL 的歷史封包。它只接收記錄，不能申請執行權。實體相機、VIO、Tracking 生產者和接觸任務的真機控制交接仍待獨立驗證。
+
+## 以下為初稿與後續方向
 
 ## 一次更新的資料流
 

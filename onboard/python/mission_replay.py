@@ -1,13 +1,14 @@
 """Run position recipe decisions against timestamped JSONL observations."""
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import math
 
-try:
+if __package__:
+    from . import mission_log as log
     from .mission_steps import MAX_STEP_S, MissionSteps, PositionStream, RecipeInput, validate
-except ImportError:
+else:
+    import mission_log as log
     from mission_steps import MAX_STEP_S, MissionSteps, PositionStream, RecipeInput, validate
 
 
@@ -33,12 +34,12 @@ def _recorded_input(row, index, runtime):
         raise ValueError(f"input row {index} {exc}; cannot reconstruct") from exc
 
 
-def replay(config, rows, output, *, expected=None, receipt_format=None):
+def replay(config, rows, output, *, expected=None, receipt_format=None, receipts=None, original=None):
     """Optionally compare each output to a separately recorded decision trace."""
-    validate(config)
+    plan = validate(config)
+    commands = _PositionOutputs(plan.launch) if receipts else None
     decisions = iter(expected) if expected is not None else None
-    output.mkdir(parents=True, exist_ok=False)
-    (output / "config.json").write_text(json.dumps(config, indent=2) + "\n")
+    log.save_inputs(output, config, *log.ROUTE_SOURCES, __file__)
     runtime = None
     previous = None
     terminal = False
@@ -59,11 +60,18 @@ def replay(config, rows, output, *, expected=None, receipt_format=None):
                 wanted = next(decisions, None)
                 if not isinstance(wanted, dict):
                     raise ValueError(f"missing expected decision at step {count}")
-                for key in ("step", "t", "phase", "goal", "reason", "land", "success"):
+                keys = ("step", "t", "phase", "goal", "reason", "land", "success")
+                if runtime.turns:
+                    keys += ("target_yaw",)
+                    if "measured_yaw" not in row:
+                        raise ValueError("missing measured yaw")
+                for key in keys:
                     if key == "success" and record["phase"] == "TAKEOVER" and key not in wanted:
                         continue
                     if key not in wanted or json.dumps(wanted[key], allow_nan=False) != json.dumps(record[key]):
                         raise ValueError(f"decision mismatch at step {count} field {key}")
+                if commands:
+                    commands.check(receipts[count-1], runtime, sample, record)
             trace.write(json.dumps(record, allow_nan=False) + "\n")
             if record["phase"] != previous:
                 events.write(json.dumps({"t": now, "phase": record["phase"], "reason": record["reason"]}) + "\n")
@@ -81,12 +89,52 @@ def replay(config, rows, output, *, expected=None, receipt_format=None):
                "reason": record.get("reason"),
                "last_phase": previous, "hardware_execution": False,
                "max_decision_gap_s": MAX_DECISION_GAP_S,
+               "compared_setpoints": commands.count if commands else 0,
                "compared_decisions": count if decisions is not None else 0}
-    (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    sources = (Path(__file__), Path(__file__).with_name("mission_steps.py"))
-    (output / "sources.json").write_text(json.dumps(
-        {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sources}, indent=2) + "\n")
+    if original:
+        summary.update(original_run_passed=original.get("passed", original.get("mission_completed")),
+                       original_reason=original.get("reason"))
+    log.finish(output, summary)
     return summary
+
+
+class _PositionOutputs:
+    """Reconstruct the ramp and velocity on the adapter side of the decision boundary."""
+
+    def __init__(self, launch):
+        self.launch = launch
+        self.count = 0
+        self.rate, self.recovering = 0., False
+
+    def check(self, row, runtime, sample, record):
+        if row.get("reference_format") != "position-v1":
+            raise ValueError("missing or changed position receipt format")
+        sent = row.get("last_output")
+        if record["land"]:
+            if sent is not None:
+                raise ValueError("setpoint after land request")
+            return
+        if self.count == 0:
+            self.z, self.previous = runtime.home[2], sample.t
+        elapsed, dt = sample.t - runtime.started, sample.t - self.previous
+        self.previous = sample.t
+        self.count += 1
+        final_z = runtime.origin[2]
+        self.z = (runtime.goal[2] if runtime.altitude_changed else
+                  self.launch.advance_z(self.z, runtime.home[2], final_z, elapsed, dt, True))
+        goal = (*runtime.goal[:2], self.z)
+        limited = row.get("flow_limited")
+        if type(limited) is not bool or limited and row.get("flow_healthy_in_flight") is not False:
+            raise ValueError("invalid flow limit evidence")
+        if runtime.cfg.get("launch_velocity_feedforward") is True:
+            self.rate, self.recovering = self.launch.velocity(
+                sample.pos_ned[2], final_z, elapsed, dt, self.rate, self.recovering, limited, runtime.altitude_changed)
+        expected = dict(t=int(row["t"] * 1000)/1000, kind="position", sent=True,
+                        target_ned=goal, target_yaw=runtime.heading,
+                        velocity_ned=(0, 0, -self.rate) if self.rate else None)
+        if (not isinstance(row.get("target_ned"), (list, tuple)) or tuple(row["target_ned"]) != goal
+                or json.dumps(sent, sort_keys=True, allow_nan=False) != json.dumps(expected, sort_keys=True)):
+            raise ValueError(f"position output mismatch at step {self.count}")
 
 
 class _TracePositions:
@@ -117,6 +165,10 @@ class _TracePositions:
             return
         kind = "SIH" if sih else "onboard"
         inputs = record["input"]
+        if "target_yaw" in record and (row.get("target_yaw") != record["target_yaw"]
+                                       or "measured_yaw" not in row
+                                       or row["measured_yaw"] != inputs.get("measured_yaw")):
+            raise ValueError("heading receipt and decision disagree")
         if (row.get("armed") is not True or row.get("mode") != "OFFBOARD"
                 or any(inputs.get(k) != row.get(k) for k in ("pos_ned", "armed", "mode"))):
             raise ValueError(f"{kind} source and decision disagree")
@@ -174,9 +226,9 @@ class _TracePositions:
             self.last_sample_at = poll
 
 
-def replay_trace(config, rows, output):
+def replay_trace(config, rows, output, *, original=None):
     """Compare the entire contiguous recorded position recipe, independently of transport."""
-    decisions = []
+    receipts = []
     ended = False
     positions = _TracePositions(config)
     for row in rows:
@@ -189,15 +241,18 @@ def replay_trace(config, rows, output):
             positions.check(row, record)
             continue
         if record is None:
-            ended = bool(decisions)
+            ended = bool(receipts)
             continue
         if ended or not isinstance(record, dict) or not isinstance(record.get("input"), dict):
             raise ValueError("incomplete or interrupted recipe record")
         positions.check(row, record)
-        decisions.append(record)
-    if not decisions:
+        receipts.append(row)
+    if not receipts:
         raise ValueError("missing recipe decision records")
-    return replay(config, (r["input"] for r in decisions), output, expected=decisions, receipt_format=positions.kind)
+    checked = receipts if any("reference_format" in r for r in receipts) else None
+    return replay(config, (r["recipe_record"]["input"] for r in receipts), output,
+                  expected=(r["recipe_record"] for r in receipts), receipt_format=positions.kind,
+                  receipts=checked, original=original)
 
 
 def main():

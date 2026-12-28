@@ -3,6 +3,7 @@ import json
 import math
 from pathlib import Path
 import pytest
+from onboard.python.actions import Hold, Land, MoveForward, ReturnHome, Takeoff, sequence
 from onboard.python.mission_steps import MissionSteps, Observation
 from onboard.python.mission_replay import replay, replay_trace
 
@@ -126,14 +127,20 @@ def test_live_lifecycle_uses_recipe_and_handles_frame_reset(recipe, reset, tmp_p
     assert not replay_trace(f.cfg, rows, tmp_path/"reset")["passed"]
 
 
-@pytest.mark.parametrize("recipe", ["hover", "forward", "roundtrip", "green_standoff"])
+@pytest.mark.parametrize("recipe", ["hover", "forward", "roundtrip", "green_standoff", "custom"])
 def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
     """Kinematic input through Hover.tick, including common LAND/disarm handling."""
     from tests.onboard.test_simple_hover import flight, sample, land_ack
     from onboard.python.simple_hover import M
     f = flight()
-    f.cfg.update(config(recipe))
-    f.ground_flow = True
+    if recipe == "custom":
+        from onboard.python.simple_hover import Hover
+        cfg = json.loads((ROOT / "configs/rk3576/custom.json").read_text())
+        assert not cfg["execution_enabled"]
+        f = Hover(f.link, dict(cfg, execution_enabled=True), 0, True)
+    else:
+        f.cfg.update(config(recipe))
+        f.ground_flow = True
     pos = (0., 0., 0.)
     phases = set()
     trace = []
@@ -153,6 +160,8 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
         trace.append(json.loads(json.dumps(f.snapshot(now))))
         if f.recipe_runtime:
             phases.add(f.recipe_runtime.phase)
+            if f.phase == "HOVER_POSITION":
+                assert f.status_line(trace[-1], now).startswith(f.recipe_runtime.phase + " |")
         if f.phase == "DONE":
             break
         assert f.phase not in ("ABORT", "TAKEOVER")
@@ -160,8 +169,12 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
             pos = tuple(a + .25*(b-a) for a,b in zip(pos, f.goal))
     assert f.phase == "DONE"
     assert f.mission_completed
-    assert "HOLD_HOME" in phases
-    if recipe != "hover":
+    if recipe == "custom":
+        assert phases == {"TAKEOFF", "HOLD_1", "FORWARD_2", "HOLD_3", "RETURN_HOME_4", "HOLD_5", "LAND"}
+        assert math.dist(pos, (0, 0, -.6)) <= .15
+    else:
+        assert "HOLD_HOME" in phases
+    if recipe not in ("hover", "custom"):
         assert "MOVE_OUT" in phases and "HOLD_REMOTE" in phases
     if recipe in ("roundtrip", "green_standoff"):
         assert "MOVE_HOME" in phases and "HOLD_RETURN" in phases
@@ -172,6 +185,7 @@ def test_all_recipes_through_real_mavlink_lifecycle(recipe, tmp_path):
     summary = replay_trace(f.cfg, trace, tmp_path/"host-trace")
     assert summary["passed"] and summary["compared_decisions"] > 0
     assert summary["receipt_check"] == "onboard-v1"
+    assert "actions.py" in json.loads((tmp_path/"host-trace/sources.json").read_text())
     last = max(i for i, r in enumerate(trace) if r["recipe_record"] is not None)
     trace[last]["recipe_record"] = None
     with pytest.raises(ValueError, match="incomplete"):
@@ -336,9 +350,15 @@ def test_flow_publication_does_not_refresh_old_fusion(lag, recent):
     f.samples['cs_opt_flow'] = True, 1.
     assert f.last_fuse == stamp - lag
     assert f.snapshot(1.05)['flow_recent'] is recent
-@pytest.mark.parametrize("interrupt", [False, True, "frozen", "missing", "wrong_sender", "disarmed",
-                                       "lost_then_resumed", "old_landed", "denied", "no_ack"])
-def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monkeypatch, interrupt):
+
+
+@pytest.mark.parametrize("interrupt,custom_profile", [
+    (False, True), (False, False), (True, False), ("frozen", False), ("missing", False),
+    ("wrong_sender", False), ("disarmed", False), ("lost_then_resumed", False),
+    ("admission_takeover", False),
+    ("old_landed", False), ("denied", False), ("no_ack", False),
+])
+def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monkeypatch, interrupt, custom_profile):
     """Use a fake clock, fake transport and scripted estimates only."""
     import sys
     from types import SimpleNamespace
@@ -348,8 +368,16 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
     output = tmp_path / "workflow"
     profile = ROOT / "configs/rk3576/ground_flow_hover.json"
     cfg = json.loads(profile.read_text())
+    height = cfg["target_height_m"]
+    if custom_profile:
+        height = .75
+        cfg = json.loads((ROOT / "configs/rk3576/custom.json").read_text())
+        cfg["actions"] = sequence(Takeoff(height), Hold(1), Land())
+        profile = tmp_path / "custom.json"
+        profile.write_text(json.dumps(cfg))
     link = MagicMock()
     clock = [0.]
+    at_takeover = []
     constants = sih.mavutil.mavlink
 
     def packet(**kwargs):
@@ -361,17 +389,27 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
             if i >= 45 and not flying and interrupt != "no_ack":
                 yield packet(get_type=lambda: "COMMAND_ACK", command=constants.MAV_CMD_NAV_LAND,
                              result=constants.MAV_RESULT_DENIED if interrupt == "denied" else constants.MAV_RESULT_ACCEPTED)
-            if interrupt == "disarmed" and i >= 50:
+            if interrupt in (True, "disarmed", "lost_then_resumed") and i == 50:
+                at_takeover.extend(link.mav.mock_calls)
+            # The simulated pilot lands independently of the offboard sender.
+            if (interrupt == "disarmed" and i >= 50) or (at_takeover and i >= 56):
                 flying = False
             offboard = flying and not (interrupt is True and i >= 50)
+            if interrupt == "admission_takeover" and i == 44:
+                at_takeover.extend(link.mav.mock_calls)
+                for main_mode in (6, 3):
+                    yield packet(get_type=lambda: "HEARTBEAT", autopilot=constants.MAV_AUTOPILOT_PX4,
+                                 base_mode=0, custom_mode=main_mode << 16)
+                offboard = True
             if interrupt == "lost_then_resumed" and i == 50:
                 yield packet(get_type=lambda: "HEARTBEAT", autopilot=constants.MAV_AUTOPILOT_PX4,
                              base_mode=constants.MAV_MODE_FLAG_SAFETY_ARMED, custom_mode=0)
             yield packet(get_type=lambda: "HEARTBEAT", autopilot=constants.MAV_AUTOPILOT_PX4,
                                   base_mode=constants.MAV_MODE_FLAG_SAFETY_ARMED if flying else 0,
                                   custom_mode=6 << 16 if offboard else 0)
-            sample = packet(get_type=lambda: "LOCAL_POSITION_NED", x=0., y=0.,
-                            time_boot_ms=i*50, z=-cfg["target_height_m"] if flying else 0.)
+            # A biased first fix must not become the mission origin.
+            sample = packet(get_type=lambda: "LOCAL_POSITION_NED", x=.4 if i == 0 else 0., y=0.,
+                            time_boot_ms=i*50, z=-height if flying else 0.)
             if i >= 50:
                 if interrupt == "frozen":
                     sample.time_boot_ms = 49*50
@@ -394,10 +432,12 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
     monkeypatch.setattr(sih, "time", SimpleNamespace(monotonic=lambda: clock[0],
                         sleep=lambda dt: clock.__setitem__(0, clock[0] + dt)))
     monkeypatch.setattr(sih.mavutil, "mavlink_connection", lambda *a, **kw: link)
-    monkeypatch.setattr(sih.mavutil, "mode_string_v10", lambda hb: "OFFBOARD" if hb.custom_mode else "OTHER")
+    # Some pymavlink versions display UNKNOWN even for PX4 main mode 6.
+    monkeypatch.setattr(sih.mavutil, "mode_string_v10", lambda hb: "UNKNOWN" if hb.custom_mode else "OTHER")
     monkeypatch.setattr(sys, "argv", ["check", "--config", str(profile), "--output", str(output)])
     assert sih.main() == int(bool(interrupt))
     summary = json.loads((output / "summary.json").read_text())
+    assert 0 < summary["home_ned"][0] < .011
     assert summary["workflow_passed"] is (not interrupt)
     assert summary["independent_physical_assessment"] == "NOT_RUN"
     rows = list(map(json.loads, (output / "trace.jsonl").read_text().splitlines()))
@@ -414,6 +454,15 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
         return
     assert rows[-1]["terminal"] and rows[-1]["landed"] and not rows[-1]["armed"]
     assert not any(row["terminal"] for row in rows[:-1])
+    if at_takeover:
+        assert link.mav.mock_calls == at_takeover
+        assert rows[-1]["phase"] == summary["phase"] == "TAKEOVER"
+        assert not summary["passed"]
+    if interrupt == "admission_takeover":
+        assert all(row["recipe_record"] is None for row in rows)
+        with pytest.raises(ValueError, match="missing recipe decision records"):
+            replay_trace(cfg, rows, tmp_path / "replay")
+        return
     if interrupt in ("denied", "no_ack"):
         assert "landing" in summary["reason"]
         return
@@ -424,6 +473,8 @@ def test_sih_records_final_row_without_claiming_physical_success(tmp_path, monke
         replayed = replay_trace(cfg, rows, tmp_path / "replay")
         assert replayed["passed"] and replayed["compared_decisions"] > 1
         assert replayed["receipt_check"] == "sih-v1"
+        if cfg.get("recipe") == "custom":
+            assert rows[0]["target_ned"][2] == -height
         sample = next(r for r in rows if r["recipe_record"])
         for key, value in (("pos_ned", [2., 0., 0.]), ("t", 12.)):
             old = sample[key]
@@ -494,3 +545,86 @@ def test_onboard_replay_requires_source_residence_and_matching_receipts(tmp_path
     rows[3]["position_source_ms"] += 1
     with pytest.raises(ValueError, match="source mismatch"):
         replay_trace(cfg, rows, tmp_path / "tampered")
+
+
+def custom(*steps):
+    return dict(recipe="custom", mission_timeout_s=30, actions=sequence(*steps))
+
+
+def test_repeated_actions_use_initial_heading_and_previous_goal_not_drift():
+    cfg = custom(Takeoff(.8), MoveForward(.2, .5), MoveForward(.2, 1),
+                 ReturnHome(.25), MoveForward(.3, .5), Land())
+    home = (1., 2., 3.)
+    r = MissionSteps(cfg, home, math.pi/2, 0)
+    assert r.step(.1, home).phase == "TAKEOFF"
+    assert r.goal == (1., 2., 2.2)
+    assert r.step(.2, r.goal, advance=False).phase == "TAKEOFF"
+    assert r.step(.3, r.goal).phase == "FORWARD_1"
+    assert r.step(.4, r.goal).goal == pytest.approx((1., 2.05, 2.2))
+    for i in range(5, 8):
+        r.step(i/10, (1.03, 2.1, 2.2))
+    assert r.phase == "FORWARD_2"
+    assert r.step(.8, r.goal).goal == pytest.approx((1., 2.3, 2.2))
+    assert r.step(.9, r.goal).phase == "RETURN_HOME_3"
+    assert r.step(1, r.goal).goal == pytest.approx((1., 2.375, 2.2))
+    for i in range(11, 26):
+        r.step(i/10, r.goal)
+    assert r.phase == "FORWARD_4"
+    assert r.goal == pytest.approx(r.origin)
+    for i in range(26, 32):
+        result = r.step(i/10, r.goal)
+    assert result.land and result.success
+    assert result.goal == pytest.approx((1., 2.3, 2.2))
+
+
+def test_adjacent_holds_restart_independently_and_do_not_share_state():
+    cfg = custom(Takeoff(.5), Hold(.125), Hold(.25), Land())
+    a, b = (MissionSteps(cfg, (0, 0, 0), 0, 0) for _ in range(2))
+    assert a.step(0, a.goal).phase == "HOLD_1"
+    assert a.step(.125, a.goal).phase == "HOLD_2"
+    assert a.hold.since == .125
+    assert b.phase == "TAKEOFF" and b.hold.since is None
+    assert not a.step(.25, a.goal).land
+    assert not a.step(.375, (1, 0, -.5)).land
+    assert not a.step(.5, a.goal).land
+    assert not a.step(.625, a.goal).land
+    assert a.step(.75, a.goal).success
+
+
+def test_custom_direct_landing_waits_for_takeoff_and_latches_failure():
+    cfg = custom(Takeoff(.6), Land())
+    r = MissionSteps(cfg, (0, 0, 0), 0, 0)
+    assert not r.step(.1, r.home).land
+    failed = r.step(.2, r.goal, reset_counter=1)
+    assert failed.land and not failed.success
+    assert r.step(.3, r.goal) == failed
+    r = MissionSteps(cfg, (0, 0, 0), 0, 0)
+    assert r.step(.1, r.goal).success
+
+
+@pytest.mark.parametrize("bad", [
+    [], [{"action": "land"}], [None], [{"action": "takeoff", "height": .5}],
+    [{"action": "skip"}],
+    [{"action": "forward", "speed": .4}], [{"action": "hold", "seconds": True}],
+    [{"action": "return_home", "speed": float("nan")}],
+    [{"action": "forward", "distance": -1., "speed": .2}],
+    [{"action": "hold", "seconds": 0}], [{"action": "hold", "seconds": 1, "typo": 2}],
+])
+def test_malformed_sequences_rejected_before_runtime(bad):
+    from onboard.python.simple_hover import validate_config
+    cfg = json.loads((ROOT / "configs/rk3576/custom.json").read_text())
+    first, last = cfg["actions"][0], cfg["actions"][-1]
+    for rows in (bad, [first, *bad, last] if bad else [last, first]):
+        with pytest.raises(ValueError):
+            validate_config(dict(cfg, actions=rows))
+
+
+@pytest.mark.parametrize("changes", [
+    {"recipe": "hover"}, {"hover_s": 5}, {"target_height_m": .3},
+    {"position_takeoff": False}, {"ground_flow_takeoff": False},
+])
+def test_custom_profile_rejects_conflicting_controls(changes):
+    from onboard.python.simple_hover import validate_config
+    cfg = json.loads((ROOT / "configs/rk3576/custom.json").read_text())
+    with pytest.raises(ValueError):
+        validate_config(dict(cfg, **changes))

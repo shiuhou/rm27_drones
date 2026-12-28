@@ -591,13 +591,20 @@ SITL 另從 ULog 核對 position／attitude=false、rates=true。最長等待 `m
 
 ## 位置任務步驟
 
-`mission_steps.py` 接收帶時間的狀態並回傳 Decision；四種配方共用同一路徑。
-- `ROUTES` 定義配方的步驟順序；前進與返回只選不同目的地。
-- `Hold` 管理連續合格停留時間，`MoveTo` 管理有界位置參考推進；均不持有串口或發送命令。
+`mission_steps.py` 的 `MissionSteps.decide(RecipeInput)` 回傳 Decision 與該刻記錄，四種具名配方和自訂序列共用同一路徑。
+- `PositionStream` 驗證同一 PX4 世代的位置時間。重複樣本不刷新年齡，逆行或同刻衝突使該來源失效。
+- `Hover` 保留主機時間及位置來源時間。有來源時兩者都須滿足保持時長。SIH 的 `SihRecipe` 只消費新樣本，主機時間另驗收件間隔。無來源的舊資料不能證明來源連續。
+- `mission_replay.replay_trace` 先核對外層收據，再逐刻比對決策。獨立物理證據留在主倉 `rm27/experiments/sih_review.py`。
+- `rm27/experiments/sih_roundtrip.py` 擁有本機 SIH 參數、啟停與完整往返驗收。探針只讀 MAVLink 估計值，額外收斂期透過現有 advance 輸入表達。結束後核對 ULog 原生狀態與三個 HOLD 時窗內的真值，資料不回流到控制器。
+- `actions.py` 定義十種不可變動作。sequence 將 Python 動作轉為 JSON 陣列，parse 負責欄位、數值及起降順序。waypoints 只展開 MoveTo 序列。[動作表](../../MISSIONS.md#修改任務與通用動作) 列出單位和座標。
+- `mission_steps.validate` 把具名 ROUTES 或自訂 actions 編為 Plan。具名起飛沿用原 HOLD_HOME 期間的垂直准入，自訂則明示 TAKEOFF。MissionSteps 按序號進入動作，鎖定當段水平目標，避免逐刻累加距離。
+- `mission_steps.Hold` 為每架次獨立的雙時鐘計時器，按 actions.Hold 設定連續合格停留時間，`MoveTo` 管理有界位置參考推進；均不持有串口或發送命令。
 - `MissionSteps` 管理目的地、動作轉換與視覺觀測准入。
-- `simple_hover.py` 擁有預檢、解鎖、垂直參考／前饋、MAVLink、人工接管及 LAND 確認。
-  它把 MissionSteps 的 XY 與共用垂直參考組合後，由唯一位置輸出口發送；動作轉換不歸零爬升前饋。
-- `mission_replay` 讀取 JSONL，保存輸入、決策、階段事件與程式雜湊；不發命令。
+- `simple_hover.py` 擁有預檢、模式、解鎖、起飛、接管及 LAND 確認。Hover 只在初段組合 Takeoff 的垂直參考。首次改高後，三軸目標都由 MissionSteps 推進。轉向沿用同一出口，目標 yaw 和實測 yaw 分列。
+- `mission_mavlink.py` 集中 PX4 心跳模式、位置封包、uORB 回覆欄位和降落確認。發送權和連線由呼叫方持有。地面位置模式用完整回覆縮短輪詢週期至 0.25 s，未完成仍等 0.45 s，保留原 TTL。拒絕重複發布和不合理融合時刻。
+- `mission_log.py` 在新目錄保存配置、來源雜湊、摘要與清單。`mission_replay` 讀取 JSONL，在獨立狀態中重建決策與位置輸出，無連線。
+- `onboard/mission` 導向 `mission_cli.py`。本機合成測試、報告和保存參考比對分屬 mission_bench、mission_metrics、mission_shadow。打包交由 deploy/rk3576/mission_bundle.py，板端包只含飛行所需的任務核心、傳輸、記錄、回放、啟動器與配置。
+- `rm27/experiments/asm2_mission.py` 用既有 Sim Aircraft 和 PX4 Runtime 驅動同一個 Hover。按 HIL 時鐘發送，獨立記錄真值，結束後評分。純位置任務不取用視覺。green_standoff 只在明示合成地圖時注入方位角。
 
 hover/forward 舊決策分支已移除。已部署舊 JSON 未含 recipe 時，只按 forward_distance_m 解析一次任務種類，
 不另保留執行器；現行設定明示 recipe。歷史姿態起飛設定仍有使用與回歸責任，保留其爬升控制，
@@ -606,7 +613,7 @@ hover/forward 舊決策分支已移除。已部署舊 JSON 未含 recipe 時，�
 Decision.success 僅在正常路線完成時成立，land 表示降落決策；MissionSteps 保存終態。
 視覺失鎖的應變返航保留 failure 原因。replay、SIH probe 消費 success；板端 mission_completed
 還要求生命週期 DONE，CLI 按此回傳退出碼。Hold、MoveTo、ACQUIRE 的正常轉換均呼叫 next_step，
-查同一 ROUTES 表，異常返航另行顯式處理。validate_config 僅要求當前起飛策略的必要控制設定。
+由同一 Plan 依序取出動作，異常返航另行顯式處理。validate_config 僅要求當前起飛策略的必要控制設定。
 
 ## 跨線接口索引
 
