@@ -1,23 +1,19 @@
-# RM27　RK3576 機載任務與 ASM2 降落修正　2026-12-28
+# RM27　T28 固定板面、失視和碰後恢復　2026-12-28
 
-## 發布範圍
+## 研究目標與本次修改
 
-本次將機載任務編排與驗證工具發至 GitHub main。基底為 `934981c`，任務實作為 `29ab3f1`，ASM2 修正為 `175ce26`。本次只發布原始碼、設定、測試、CI 和說明。工作站保留同期 Non-RL、Tracking、硬體資料、原始日誌和研究用模擬資產。沒有更動子倉版本、操作硬體、寫入飛控或部署。
+在新鏡頭到貨前，以 142 g ASM2 和全場機庫起步，驗證同一趟能否通過碰前失視、機腹接觸、分離、恢復、續飛與保持。採名義水平視角 92°、1920×1080、下傾 12°、臨時升高的單前視位置、80 mm 替代圖案。前視 20 Hz，固定延遲 50 ms，IMU 200 Hz，工作站執行 OpenVINS。機庫朝向和飛行走廊已知。綠燈只支持出發方向，下視光流作診斷。控制不讀取物理真值或外部里程計，封存後另行評估。
 
-任務從 [onboard/mission](onboard/mission) 進入。配方放在 [configs/rk3576](configs/rk3576)，動作在 [actions.py](onboard/python/actions.py)，步驟執行在 [mission_steps.py](onboard/python/mission_steps.py)。十種動作可組成懸停、前進、往返、自訂、航點和綠燈前停留任務。機載程式透過 PX4 Offboard 發送位置目標。Non-RL 目前只讀回放，未取得飛行控制權。[操作索引](onboard/MISSIONS.md)列出試跑、回放、比較和打包方法。
+[PlateLocal](rm27/experiments/vision_lab/plate_local.py) 在碰前固定板心和法向，在禁視期間以偏差修正的 IMU 推算，按曝光時的幾何檢查兩張相鄰觀測，再以三張連續觀測的板心漂移修正速度。[FieldRoute](rm27/experiments/vision_lab/field_route.py) 在已分離、低速、姿態平穩及全機仍有足夠距離時，避免法向速度極小變號觸發第二次離板。這些都是研究選項。既有 30 ms 規劃、500 ms 傳播和直接圖案 100 ms 檢查保留。
 
-## 本次重驗
+## 已重驗的結果與失敗
 
-- 隔離副本補齊本機 PX4 轉接程式、原生偵測器和錄製後，Onboard 測試 678 項全過。可攜 CI 本機重現通過 32 項單元測試、269 項 pytest。缺少 reference-04 的一項跳過，補入本機錄製後同組 pytest 270 項全過。測試另有 jsonschema 舊介面棄用警告。
-- 六條合成任務通過。九種故障反應都符合預期，其中八次原任務仍失敗。六份設定預設關閉執行，本機包清單 SHA-256 為 `d384012609a6e490edd57d6a296aeac802de52ce6322d0fcba9a3827046c6af3`。
-- 發布證據保存在工作站 `artifacts/reviews/onboard-main.Flp2xE3Z/`。可核對 `onboard-full.log`、`ci-final.log`、`final-with-fixtures.log`、`final-routes/` 和 `final-faults/`。遠端執行狀態見 [GitHub Actions](https://github.com/shiuhou/rm27_drones/actions/workflows/offline-checks.yml)。
+過去 04 在 26.355 s 中止於分離前。本次重算相同評分。T28 從同一起點、同種子 41 逐版開發。dev01 已重捕但未補速度，26.805 s 中止。dev02 四次修正速度，OpenVINS 在 26.950 s 恢復。27.650 s 朝板速度僅 0.42 mm/s 即再啟離板，未取得一秒穩定窗。dev03 通過。三趟合格接觸、淨空、分離各 3/3，穩定及 Q_complete 各 1/3。續飛與保持各 1/3，另兩趟未達。後兩版從起點重新運行，每刻核對前段快取，非獨立樣本。
 
-## 先前閉環與日誌證據
+dev03 在 25.900–26.210 s 隔離視覺修正，板心相對誤差最大 4.15 mm。26.0582 s 機腹後墊合格首觸，法向 0.06990 m/s，切向 0.01655 m/s，首段 10.9 ms，兩段合計 18.6 ms。26.060 s IMU 報告相符事件，無法單靠 IMU 得知部件或接觸時長。26.350 s 確認重定位。26.421 s 分離，26.7837–27.7837 s 穩定，開始時法向撤離 14.04 cm，最大撤離 26.40 cm。實際續飛位移 72.89 mm，29.285–31.285 s 保持，末端離板面座標目標 4.44 mm。原始 VIO 在起點座標的末端誤差為 277.96 mm。
 
-以下結果來自 12 月 27 日的工作目錄。此次發布核對程式版本和測試，沒有重跑飛行。詳細條件與失敗紀錄見 [Onboard 路線圖](onboard/.agents/docs/ROADMAP.md)。
+## 證據與下一步
 
-- G0–G6 的五套舊配方對照了 1,884 筆快照及 2,177 次模擬呼叫。Non-RL reference-04 只讀回放 150 筆一致。原生 PX4 SIH 的具名與自訂往返共 12/12 趟通過。每段要求水平、高度真值誤差同時各不超過 0.15 m 且連續至少 3 秒，先前 2.94 秒的結果保留失敗。證據在 `artifacts/reviews/onboard-g0-g6.QnL9spV4/`。
-- 在 MuJoCo 3.12.0、ASM2 v1.0.0 和 PX4 `d6f12ad` 的模擬中，接地後向下速度需求原本受限。[模擬入口](rm27/experiments/asm2_mission.py) 將該實例的 `MPC_Z_VEL_MAX_DN` 從 0.30 改為 0.70 m/s，保留慢降前饋 0.10 m/s 和 20 秒超時。六套任務的 11 趟重驗全部通過，從請求降落至確認落地上鎖最慢由 19.352 降至 16.800 秒。光流中斷 7 秒仍判任務失敗。綠燈使用合成方位，沒有相機辨識驗收。見 `artifacts/reviews/asm2-landing.kTqMJ5CP/`。
-- ASM2 持續接地至低推力的中位數為 5.324 秒。30 份不重複真機 ULog 中，三趟可比較的 AUTO_LAND 從近地低速至重建低推力門檻分別為 2.40、2.49、1.96 秒。真機缺物理接地真值，三趟有漏記，兩趟後段有停機操作。無法由此推定真機接地至自動上鎖時間。見 `artifacts/reviews/real-landing.pzfMQPBB/`。
+主倉程式 `bd936bd`，Tracking `bfd713d`，Sim `7f934dd`。工作站 `artifacts/vision_lab_t28_01/dev03/` 保存影像、感測包、指令與封存資料，同層 `dev03-eval/evaluation.json` 和 `dev03-check/lock.json` 分別記錄物理與估計。四份重評逐位元一致，第三版 6,258 筆控制輸出回放相同。測試、來源、依賴與重跑見[研究筆記](docs/notes/perception_lab.md)及[比較圖](docs/notes/t28_recovery.png)。需要工作站另備模型、場景、OpenVINS 探針和設定，Git 不含原始錄影或這些資產。
 
-下一個決策是是否另行安排 RK3576 板端驗證。現有證據不足以推定實機可靠度或把 ASM2 模擬參數移至飛控。
+只屬長場地開發評分，`rm27.contact_outcome.v1`，未套用舊起點 2 m 框，無正式驗收權限。未用舊鏡頭錄影、真機、PX4、外部里程計、16 格或確認組。下一步先鎖版，測起點變化和不同失視時間下的正確重捕與拒收率。新鏡頭標定、160 g 機體、板端延遲與跨情境可靠性均未知。本次發布不授權部署。

@@ -4,6 +4,7 @@
 正式要求與設計分別回寫 owning SPEC／DESIGN。工作方法見
 [engineering.md](../../.agents/docs/engineering.md)。
 
+- [AR0234 單鏡頭、停機標籤與固定板](perception_lab.md)　含 T28 接觸失視、重定位、速度校正和全場實驗。
 - [研究附件閱讀與適用邊界](research_inputs.md)：兩份新研究材料的來源、重點與待核對差異。
 - [PX4 自主任務資源搜查](px4_autonomy_resources.md)：首飛、光流／測距、失效驗證、VIO 與後續控制研究的官方來源、版本差異和採用建議。
 - [RK3576 V0 載板 Wi-Fi 適配](rk3576_carrier_wifi.md)：U-Boot／DTB、SDIO 腳位衝突、AIC 驅動及實板聯網證據；後續新板依其連結的操作手冊重做。

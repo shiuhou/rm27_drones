@@ -1,3 +1,9 @@
+## 2026-12-28　Tracking T28 單前視合成閉環
+
+[重定位與飛行比較](docs/notes/perception_lab.md#t28-固定板面碰撞失視與重新定位)　主倉 `bd936bd`、Tracking `bfd713d`、Sim `7f934dd`。舊 04 在分離前中止。T28 三版從同一起點與種子出發，均達合格接觸、淨空和分離。dev01 缺新速度依據，dev02 在煞停時重啟離板，只有 dev03 完成穩定、續飛和 2 秒保持。封存物理記錄確認法向首觸 0.06990 m/s，首段 10.9 ms，兩段共 18.6 ms。分離距首觸 362.8 ms，725.5 ms 後進入一秒穩定窗，最大法向退距 26.40 cm，最終定位誤差 4.44 mm。機上只推斷事件，無法確認接觸墊或物理時長。
+
+25.900–26.210 s 以 IMU 短時推算，26.350 s 確認重定位。原始 VIO 在起點座標的末端誤差為 278 mm，板面相對定位並未解決長程漂移。工作站目錄 `artifacts/vision_lab_t28_01/`。隔離版本重播 dev03 的 6,258 筆控制輸出相符。適用於 142 g ASM2、臨時機庫屋頂、替代圖案、已知起始朝向與單一場景。長場地評分不套舊起點 2 m 框，無 GT 或外部里程計供控制。未接 PX4、真機、實體鏡頭或 16 格評分，尚待跨起點驗證。
+
 ## 2026-12-28　Onboard 發布至 GitHub main
 
 這批提交以 `934981c` 為基底。`29ab3f1` 加入十種可組合位置任務動作、共用任務入口、回放和閉環驗證。`175ce26` 修正 ASM2 模擬下降速度限制，保留 20 秒降落確認上限。使用方法見[任務索引](onboard/MISSIONS.md)，提交及遠端測試狀態以 [main 歷史](https://github.com/shiuhou/rm27_drones/commits/main/)和 [GitHub Actions](https://github.com/shiuhou/rm27_drones/actions/workflows/offline-checks.yml)為準。
