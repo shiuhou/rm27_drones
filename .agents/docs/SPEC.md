@@ -1,5 +1,9 @@
 # RM27 — SPEC
 
+## 工作站交付驗收
+
+依[來源及釘選](../../docs/REPOSITORY_MAP.md)取得元件。按[重建步驟](../../deploy/vision_lab/README.md)驗證來源清單、安裝後匯入與獨立測試。另以 [verify_model.py](../../deploy/vision_lab/verify_model.py) 核實機體。分列尚未執行與跳過項。L1 單輪接觸、分離、穩定、續飛與保持，以及 L2 同趟重捕再完成第二輪，須各有連續任務證據。
+
 本文件管理跨倉需求與驗收索引。各元件的需求由該元件 SPEC 維護。
 
 | 需求 | 驗收依據 |
@@ -11,7 +15,7 @@
 | 跨倉資料接口可驗證並可重建 | [跨倉接口驗收](../../docs/INTEGRATION.md#cross-repository-interface-acceptance)；固定來源、依賴及配置，區分合成、回放、SITL 與實板 |
 | PC 首飛準備：可信 State→控制→失效退出、獨立證據與重現 | [Onboard SPEC §7](../../onboard/.agents/docs/SPEC.md#7-pc-首飛準備批次2026-11-23)；八項本機工作，實板／飛行與完整任務分開驗收 |
 | 機載 runtime 及部署限制 | [Onboard SPEC](../../onboard/.agents/docs/SPEC.md)；感測器與控制驗收按各階段及授權執行 |
-| 視覺組原碼交付包含現行 RK3576 Tracking、VIO 與 Onboard | [視覺交付入口](../../docs/VISION_REVIEW.md)；納入選定的未提交來源、逐檔身份與元件所有權，能在無 Git metadata 的副本完成具名 PC 檢查；原始資料、native upstream、硬體與發布資格分開 |
+| 視覺組原碼交付包含現行 RK3576 Tracking、VIO 與 Onboard | [視覺交付入口](../../docs/VISION_REVIEW.md)；按選定來源逐檔驗證，明示元件所有權及是否含未提交內容，能在無 Git metadata 的副本完成具名 PC 檢查；原始資料、native upstream、硬體與發布資格分開 |
 
 [六份共用契約](contracts/README.md)維持 Phase 1.1 凍結草案，
 [Phase 2 schemas](../../contracts/v0.1.0/README.md)仍為 `0.1.0-draft / PROPOSED`。

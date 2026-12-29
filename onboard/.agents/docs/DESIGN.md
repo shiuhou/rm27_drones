@@ -1,5 +1,20 @@
 # RM27 Onboard — DESIGN
 
+## 現行任務工具 · 主倉 6edecde
+
+```mermaid
+flowchart TD
+    A["onboard/mission"] --> B["mission_cli"]
+    B --> C["mission_replay 回放"]
+    B --> D["mission_bench 測試"]
+    B --> E["mission_bundle 建包"]
+    B --> F["ASM2 或 SIH 仿真"]
+```
+
+[回放](../../python/mission_replay.py) 檢查任務決策。[建包](../../../deploy/rk3576/mission_bundle.py) 交付程式與配方。這些分支各自有輸入和輸出，不構成自動起飛流程。
+
+[任務入口](../../mission) 和 [任務編排](../../python/mission_cli.py) 屬於機載工程。[感知回放](../../../rm27/experiments/vision_lab/board_replay.py) 不持有本組命令權。
+
 版本：1.3｜建立：2026-11-12｜文件對齊：2026-11-30｜狀態：實作設計基準，軟體及硬體驗證範圍分別依 ROADMAP 與活動 PLAN。
 
 需求以 [SPEC.md](SPEC.md) 為準；進度以 [ROADMAP.md](ROADMAP.md) 為準。以下工程路徑相對 `rm27_drones` 根目錄。實際檔案按需要建立，不把目錄樹當成功條件。

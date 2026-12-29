@@ -1,5 +1,9 @@
 # RM27 Onboard — ROADMAP
 
+## 主倉工作站 · 6edecde
+
+機載程式沿用下列發布基準。離線重建未新增機載控制資格。
+
 ## 2026-12-28　Onboard 發布至 GitHub main
 
 採用 `934981c` 上的兩筆程式提交。任務組合與離線驗證見 `29ab3f1`，ASM2 降落修正見 `175ce26`。隔離版含本機相依資料的 Onboard 測試 678 項通過。可攜檢查 32 項單元測試和 269 項 pytest 通過，另有一項依賴本機 reference-04 錄製，補齊後選測 270 項通過。六配方合成測試和九種故障反應符合預期。六份本機包設定預設皆關閉執行。
@@ -237,7 +241,7 @@ manifest 來源身份核對與變造原碼拒收 PASS，新增驗證在既有 `t
 global mapping、原 physical scene 均未改。這一項沒有 vehicle context；未把 Run04 狀態
 接到 native01。Run04 平地缺目標，native01 未完成參考飛行，故真正搜尋仍缺同 capture 資料。
 
-[接線收據](../../.agents/runs/autonomy_01/px4_planning_context.json) **PASS**，SHA-256
+接線收據（本機歷史路徑 `../../.agents/runs/autonomy_01/px4_planning_context.json`） **PASS**，SHA-256
 `816371b6f417523975b1f9de679e7d97e16abb5637e2d5bcad9a75fe3800d318`；
 Run04 summary `f6610a0c…`、native01 summary `49968fac…`／scene `8db952b5…` 分列保存。
 此前完整 Snapshot／consumer **47 tests＋157 subtests PASS**；其後修正前置滑台 servo
@@ -262,7 +266,7 @@ truth vehicle inputs 均為 0；本輪沒有新飛行、live-view、板端或硬
 零積分因果診斷共 12 次 collision calls：拒絕全部 143 候選後仍保留 97.61% wall／
 97.55% COL_NARROW 耗時，將主成本定位至回呼前的 BVH／OBB 搜尋；reject-all 只作非物理診斷。
 證據為 `onboard/.agents/runs/autonomy_01/{convex_floor_filter_native,collision_stage_timing}.json`。
-後續[三引擎固定輸入比較](../../.agents/runs/autonomy_01/mujoco_bvh_fix/comparison.json)已完成
+後續三引擎固定輸入比較（本機歷史路徑 `../../.agents/runs/autonomy_01/mujoco_bvh_fix/comparison.json`）已完成
 240 steps：同 flags 重建基線與官方六行 BVH 修正候選的完整 step＋forward 均值為
 5.867369→1.312395 ms，P95 為 6.488479→1.359745 ms，快 4.4707 倍。
 80 組配對 state／contact／force 逐值相同，與保存 wheel rows 亦相同；重建及修正版的

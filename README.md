@@ -1,5 +1,7 @@
 # RM27 autonomous micro-UAV development
 
+[版本與目錄歸屬](docs/REPOSITORY_MAP.md) · [現行資料流與機載目標](.agents/docs/DESIGN.md) · [驗收紀錄](.agents/docs/ROADMAP.md)
+
 [Tracking 0.4 與 ASM2 工作站重建](deploy/vision_lab/README.md) · [T28 和 T29 的共用感測與離線驗收](rm27/experiments/vision_lab/README.md)
 
 視覺組原碼閱讀與PC離線檢查由[視覺交付入口](docs/VISION_REVIEW.md)開始，

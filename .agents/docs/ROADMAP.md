@@ -1,5 +1,13 @@
 # RM27 — ROADMAP
 
+## 工作站發布與驗收 · 2026-12-29
+
+[工作站基準 6edecde](https://github.com/shiuhou/rm27_drones/commit/6edecde) · [Offline Checks](https://github.com/shiuhou/rm27_drones/actions/runs/52427763266) · [版本與責任表](../../docs/REPOSITORY_MAP.md) · [重建方法](../../deploy/vision_lab/README.md)
+
+2026-12-29 發布回收驗證涵蓋七個子倉釘選、830 份工作站來源、六個專案 wheel 與 53 個實驗模組。主機 Tracking 80 項、工具 10 項、CTest 13 項和 VIO 336 項通過，缺 rosbag2_py 跳過 10 項。另有 56 項選測，範圍重疊。上述本機驗證與 GitHub CI 分開。ASM2 v1.0.0 核對 3,539 份檔案並載入 142 g 機體，零物理步進。先前 897 份來源的未發布工作樹快照包含其他開發內容，兩份清單不可互換。
+
+同一套實驗入口仍需各自的影像、IMU、標定與原生執行檔。這次文件修訂沒有新增飛行、板端或感測效能結果。下一個整合決策取決於實機同步與計算延遲證據。
+
 ## Onboard / Non-RL 文件協作（2026-12-10）
 
 已建立[雙向協作索引](../../docs/INTEGRATION.md#onboard-non-rl-cooperation)，兩邊 README／DESIGN／ROADMAP 互相可達。現有調用與候選接口分開，進度來源及本地缺失明示。這是文件同步，不是新的平台／接觸驗收；Onboard 軟體測試與 Non-RL 回放／native 結果保留各自範圍。

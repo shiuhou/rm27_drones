@@ -1,5 +1,9 @@
 # RM27 Non-RL — ROADMAP
 
+## 已發布工作站 · 6edecde
+
+套件含 sensor_mission 子套件。T28 分析見[實驗筆記](../../../../docs/notes/perception_lab.md)。本機研究分支的 M29、M30 不包含在這份發布基準。
+
 ## 與 Onboard 文件對照（2026-12-10；非新實驗）
 
 [協作入口](../../../../docs/INTEGRATION.md#onboard-non-rl-cooperation) 已列出雙向閱讀、現有 reference_tracking／PX4 state／G0 接線與依賴。Onboard 四種位置任務已共用 Hold／MoveTo，上一輪記錄 81 項本地測試通過；不構成 Non-RL 接觸控制接入或硬體資格。

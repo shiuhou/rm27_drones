@@ -1,5 +1,7 @@
 # RM27 Non-RL — DESIGN
 
+[FieldRoute](../../../../rm27/experiments/vision_lab/field_route.py) 由主倉組合任務，使用本組 [接觸控制](../../rm27_non_rl/asm2_contact_control.py)。[證據讀取](../../rm27_non_rl/sensor_mission/assets.py) 僅在解析登記資產時需要原始工作樹。
+
 ## Terminal integration with Onboard
 
 The first physical-trial staging leaves upstream navigation with Onboard.

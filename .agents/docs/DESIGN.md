@@ -1,5 +1,36 @@
 # RM27 — DESIGN
 
+## 現行程式與可觀測結果
+
+```mermaid
+flowchart TD
+    M["MJCF 機體與場地"] --> S["Sim 物理與合成感測"]
+    S -->|T28 影像及 IMU| A["Observer 與感測估計"]
+    A --> F["FieldRoute 調用 Non-RL"]
+    F -->|本次仿真控制| S
+    S -->|封存後| E["flight_eval 分列感知與物理結果"]
+    B["已存影像、IMU、階段時間"] -->|T29| C["TimedObserver 回放"]
+    C --> D["重捕與時序統計"]
+```
+
+[flight.run](../../rm27/experiments/vision_lab/flight.py) 直接組裝 Sim、Observer 和 FieldRoute。[T29](../../rm27/experiments/vision_lab/board_replay.py) 沿用錄製時序，不向飛控送命令。[N1](../../rm27_exchange/non_rl_navigation.py) 另有交換與交接路徑。[程式目錄](../../rm27/experiments/vision_lab/README.md) 列出共用運算與評分模組。
+
+## 機載目標 · 整合尚未驗收
+
+```mermaid
+flowchart TD
+    I["相機與 IMU 時間對齊"] --> T["Tracking 固定板觀測"]
+    I --> V["VIO 狀態"]
+    T --> G{"時效、座標與來源有效？"}
+    V --> G
+    G -->|通過| P["任務決策與 Non-RL 規劃"]
+    P --> O["Onboard 控制權與命令檢查"]
+    O --> X["PX4"]
+    G -->|失效| H["按階段拒收或安全退出"]
+```
+
+真實取像、標定、失視退化、命令權交接與板端延遲須分別驗證。詳見 [Onboard 設計](../../onboard/.agents/docs/DESIGN.md)。
+
 總倉負責跨元件接口、配置及驗收協調。系統分工、資料定義及傳輸約束保留在
 [整合契約](../../docs/INTEGRATION.md)；既有入口與版本邊界見
 [倉庫地圖](../../docs/REPOSITORY_MAP.md)。
@@ -8,6 +39,7 @@
 |---|---|
 | 總倉整合 | [rm27/](../../rm27/)、[rm27_exchange/](../../rm27_exchange/)、[configs/](../../configs/)、[tests/](../../tests/) |
 | 機載 runtime | [onboard/](../../onboard/)，C++ 實作在 `onboard/src/`、Python 在 `onboard/python/`，測試在 `tests/onboard/`；見 [Onboard DESIGN](../../onboard/.agents/docs/DESIGN.md) |
+| 工作站交付 | 加上 `--lab` 收錄 Non-RL、Sim 和接觸物理來源。MJCF 模型由子倉另行提供，見[建置與驗證](../../deploy/vision_lab/README.md) |
 | 視覺原碼交付 | `deploy/prepare_vision_review.py` 依明確 source 清單收錄 Tracking／VIO／Onboard 工作樹，產生逐檔 manifest 與本機壓縮包；保留原元件所有權，不替換 Git 發布或平台驗收。入口見 [VISION_REVIEW](../../docs/VISION_REVIEW.md) |
 | RM27 Non-RL | `components/rm27_non_rl/` 擁有傳統 ASM2 規劃、引導、估測與恢復；目前為總倉擁有的本地 component，未指定獨立遠端 |
 | 仿真及物理 | `components/rm27_sim/` 擁有共用原生物理、場景、合成感測與回放；MJCF 擁有模型與來源；Sim 不反向依賴 Non-RL 或 RL 算法 |

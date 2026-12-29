@@ -1,5 +1,7 @@
 # RM27 Non-RL — SPEC
 
+感測控制與封存後評分分開。計畫到期可觸發恢復，不足以證明實際接觸。
+
 ## Contact outcome semantics (user clarification, 2026-12-02)
 
 The two green underside contact surfaces indicate the intended contact geometry;

@@ -1,5 +1,7 @@
 # RM27 integrated development contract
 
+工作站 T28 直接調用組件，T29 回放錄製資料。以下交換契約依具體入口適用。請先查[實際資料流](../.agents/docs/DESIGN.md)與[版本表](REPOSITORY_MAP.md)。
+
 ## Shared technical contracts — frozen draft and scoped implementation
 
 The main repository owns the [six shared technical contract drafts](../.agents/docs/contracts/README.md)

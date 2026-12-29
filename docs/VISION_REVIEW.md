@@ -3,7 +3,7 @@
 [Tracking 0.4 與 ASM2 工作站重建](../deploy/vision_lab/README.md) · [T28 和 T29 的共用感測與離線驗收](../rm27/experiments/vision_lab/README.md)
 
 這份入口供視覺組閱讀與在 Linux PC 上離線檢查目前 RK3576 原碼。
-GitHub入口為三個倉庫的 `main`；`codex/vision-team-review`保留先前審閱快照。Git checkout以commit及子模組釘選識別版本；
+下方三倉清單用於輕量原碼審閱。完整工作站另取 Sim 和 MJCF，版本由[父倉釘選](REPOSITORY_MAP.md)決定。`codex/vision-team-review`保留先前審閱快照。Git checkout以commit及子模組釘選識別版本；
 另產生的source-only包以 `SOURCE_MANIFEST.json` 逐檔核對。這是原碼審閱版本，真實相機／IMU、板端 live VIO、
 PX4 融合與飛行各有自己的驗收；本入口不啟動它們。
 

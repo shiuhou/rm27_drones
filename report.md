@@ -1,5 +1,13 @@
 ## 2026-12-28　Tracking T28 單前視合成閉環
 
+## 工作站發布與驗收
+
+[工作站基準 6edecde](https://github.com/shiuhou/rm27_drones/commit/6edecde) · [Offline Checks](https://github.com/shiuhou/rm27_drones/actions/runs/52427763266) · [版本與責任表](docs/REPOSITORY_MAP.md) · [重建方法](deploy/vision_lab/README.md)
+
+2026-12-29 發布回收驗證涵蓋七個子倉釘選、830 份工作站來源、六個專案 wheel 與 53 個實驗模組。主機 Tracking 80 項、工具 10 項、CTest 13 項和 VIO 336 項通過，缺 rosbag2_py 跳過 10 項。另有 56 項選測，範圍重疊。上述本機驗證與 GitHub CI 分開。ASM2 v1.0.0 核對 3,539 份檔案並載入 142 g 機體，零物理步進。先前 897 份來源的未發布工作樹快照包含其他開發內容，兩份清單不可互換。
+
+同一套實驗入口仍需各自的影像、IMU、標定與原生執行檔。這次文件修訂沒有新增飛行、板端或感測效能結果。下一個整合決策取決於實機同步與計算延遲證據。
+
 [重定位與飛行比較](docs/notes/perception_lab.md#t28-固定板面碰撞失視與重新定位)　主倉 `bd936bd`、Tracking `bfd713d`、Sim `7f934dd`。舊 04 在分離前中止。T28 三版從同一起點與種子出發，均達合格接觸、淨空和分離。dev01 缺新速度依據，dev02 在煞停時重啟離板，只有 dev03 完成穩定、續飛和 2 秒保持。封存物理記錄確認法向首觸 0.06990 m/s，首段 10.9 ms，兩段共 18.6 ms。分離距首觸 362.8 ms，725.5 ms 後進入一秒穩定窗，最大法向退距 26.40 cm，最終定位誤差 4.44 mm。機上只推斷事件，無法確認接觸墊或物理時長。
 
 25.900–26.210 s 以 IMU 短時推算，26.350 s 確認重定位。原始 VIO 在起點座標的末端誤差為 278 mm，板面相對定位並未解決長程漂移。工作站目錄 `artifacts/vision_lab_t28_01/`。隔離版本重播 dev03 的 6,258 筆控制輸出相符。適用於 142 g ASM2、臨時機庫屋頂、替代圖案、已知起始朝向與單一場景。長場地評分不套舊起點 2 m 框，無 GT 或外部里程計供控制。未接 PX4、真機、實體鏡頭或 16 格評分，尚待跨起點驗證。
@@ -84,7 +92,7 @@ f8b0整理為研究00b44c5、硬體bd69656、機載d08181b、文件b5b51d0並已
 ## 往返 SIH 實測（2026-12-11）
 
 新版MissionSteps由mission_sitl送入PX4 SIH，結果FAIL：100 s內未完成第一段3 s HOLD_HOME，連續在原水平／高度0.15 m容差內最長2.573 s，沒有MOVE_OUT／MOVE_HOME。recipe期間最大水平估計誤差1.250 m、高度誤差0.261 m；其根因尚未隔離，不冒充實機物理誤差。超時清理LAND後另外確認落地上鎖，原始summary passed=false不改寫。PX4 d550969466／1kg SIH GPS原生模型，SIM COM_RC_IN_MODE=4；非142g ASM2、非RK1光流。probe獨立起飛，因此沒有驗證simple_hover板端爬升前饋。
-證據 [架次](artifacts/flights/sitl/roundtrip-20261211.lraWnBD4/analysis.json)：trace／summary／config、ULog、參數／firmware／來源與manifest俱存。資料保存規範見onboard/MISSIONS.md；本輪無硬體、部署、飛控真機參數修改。
+證據 架次（本機歷史路徑 `artifacts/flights/sitl/roundtrip-20261211.lraWnBD4/analysis.json`）：trace／summary／config、ULog、參數／firmware／來源與manifest俱存。資料保存規範見onboard/MISSIONS.md；本輪無硬體、部署、飛控真機參數修改。
 
 ## Onboard ↔ Non-RL 文件同步（快照 2026-12-10）
 
