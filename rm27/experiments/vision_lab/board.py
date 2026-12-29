@@ -9,7 +9,8 @@ from time import perf_counter_ns
 import cv2
 import numpy as np
 
-from rm27.perception.planar_target import Camera, FixedGraphic, quadrilaterals
+from rm27_tracking.geometry import Camera
+from rm27_tracking.detectors.plate import FixedGraphic, quadrilaterals
 from .scene import SHAPE, SQUARE, SIDE, graphic, rotation, print_square, texture, distortion_map
 
 LENSES = {"standard": (400., (0.,)*4), "wide": (216., (-.054, .006, .001, -.0007))}

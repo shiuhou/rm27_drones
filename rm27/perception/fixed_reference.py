@@ -8,8 +8,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .downward_flow import check_rotation
-from .planar_target import Observation
+from rm27_tracking.geometry import Observation, check_rotation
 
 
 @dataclass(frozen=True)

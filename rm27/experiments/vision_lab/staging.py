@@ -16,7 +16,7 @@ from rm27_contact_physics.model import TargetState, VehicleEstimate
 from rm27_non_rl.asm2_contact_control import ApproachTracker, Observation, plan_reference
 from rm27_non_rl.geometry import _compiled_contact_geometry
 from rm27_sim.simulation import asm2
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.plate import FixedGraphic
 from .dock import readout
 from .facility import collisions, place
 from .field_camera import FRONT, Lens, optical, prints

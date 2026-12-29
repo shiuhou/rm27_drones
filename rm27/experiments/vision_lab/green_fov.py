@@ -11,7 +11,7 @@ import numpy as np
 from .evaluate import distribution, lines
 from .green import frames, synthetic_stamp
 from .native import probe
-from chroma_probe import chroma_probe
+from rm27_tracking.detectors.chroma_probe import chroma_probe
 
 
 def match(actual, recorded):

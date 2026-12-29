@@ -29,7 +29,7 @@ case "${2:-matrix}" in
     matrix)
         mkdir "$run"
         sha256sum "$L"/{acquire,blind,board,estimate,evaluate,green,native,optics,replay,scale,scene,shared}.py \
-            "$L/validate.sh" rm27/perception/{dock_tags,downward_flow,fixed_reference,planar_target}.py \
+            "$L/validate.sh" rm27/perception/fixed_reference.py "$T"/src/rm27_tracking/{geometry,flow,rgb_protocol,rectification}.py "$T"/src/rm27_tracking/detectors/*.py \
             "$T"/detector/main/include/dart/{pixel_tracker,pixel_marker,chroma_marker}.hpp \
             "$T"/src/rm27_tracking/{shared,runtime,pipeline}.py \
             "$B"/{benchmark_openvins,benchmark_rk3576,benchmark_shared}.py \

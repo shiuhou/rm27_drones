@@ -1,5 +1,7 @@
 # RM27 autonomous micro-UAV development
 
+[Tracking 0.4 與 ASM2 工作站重建](deploy/vision_lab/README.md) · [T28 和 T29 的共用感測與離線驗收](rm27/experiments/vision_lab/README.md)
+
 視覺組原碼閱讀與PC離線檢查由[視覺交付入口](docs/VISION_REVIEW.md)開始，
 涵蓋RK3576 Tracking／綠燈、OpenVINS與Onboard；入口區分本機交付快照、Git已發布版本及尚未驗收的硬體能力（只看視覺組原碼可執行 `git submodule update --init -- components/rm27_tracking_rk3576 components/rm27_vio`）。
 

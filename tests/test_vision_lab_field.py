@@ -377,3 +377,53 @@ def test_only_settled_braking_avoids_new_release_on_tiny_inward_velocity(enabled
     if brake:
         np.testing.assert_array_equal(owner.ref.at(elapsed)[1], z)
         np.testing.assert_array_equal(owner.ref.at(elapsed)[2], z)
+
+
+def test_board_replay_fault_masks_all_branches_without_rewriting_input():
+    from rm27.experiments.vision_lab.board_replay import obscured
+
+    planes = (np.full((3, 4, 3), 128, np.uint8), np.ones((3, 4), np.uint8), None)
+    color, gray, absent = obscured(planes)
+    assert absent is None and not color.any() and not gray.any()
+    assert color.shape == planes[0].shape and gray.shape == planes[1].shape
+    assert np.all(planes[0] == 128) and np.all(planes[1] == 1)
+
+
+def test_t29_impact_isolation_never_feeds_held_images_or_drops_their_imu(monkeypatch):
+    import struct
+    from types import SimpleNamespace
+    from rm27.experiments.vision_lab import board_replay as replay
+
+    monkeypatch.setattr(replay, "clock", lambda: 0)
+    monkeypatch.setattr(replay, "snapshot", lambda stamp, j, count, reply: dict(seq=j))
+    monkeypatch.setattr(replay.probe, "has_update", lambda row: True)
+    sent = []
+    worker = SimpleNamespace(last_imu=5171, isolate=True, call=sent.append)
+    imu = np.arange(5252*6, dtype=float).reshape(-1, 6)
+    planes = (None, np.tile(np.arange(160, dtype=np.uint8), (120, 1)), None)
+    for seq in range(518, 525):
+        row, _, _ = replay.Vision.vio(worker, seq, planes, imu, 0)
+        assert row["skipped"] and row["isolated"] and not row["updated"]
+        assert not sent and worker.last_imu == 5171
+    replay.Vision.vio(worker, 525, planes, imu, 0)
+    assert len(sent) == 1 and worker.last_imu == 5251
+    header, _ = sent[0]
+    assert struct.unpack_from("<qI", header) == (replay.ORIGIN+5250*replay.STEP, 80)
+    for i, record in enumerate(struct.iter_unpack("<q6d", header[12:]), 5172):
+        assert record == (replay.ORIGIN+i*replay.STEP, *imu[i])
+    worker.last_imu = 5000
+    with pytest.raises(BufferError, match="inertial backlog"):
+        replay.Vision.vio(worker, 525, planes, imu, 0)
+    assert len(sent) == 1
+
+
+def test_sensor_core_import_does_not_load_replay_drivers_or_physical_scorer():
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, "-B", "-c", """
+import sys
+from rm27.experiments.vision_lab.runtime import startup, fusion
+assert 'mujoco' not in sys.modules
+assert not any(name.endswith(('benchmark_rk3576', '.flight_eval', '.native')) for name in sys.modules)
+"""], check=True)

@@ -284,3 +284,47 @@ def test_clipped_graphic_pose_requires_the_correct_visible_ink():
             assert observation.position is None
     with pytest.raises(ValueError):
         detector.detect(img[:-1], CAM)
+
+
+def test_board_replay_central_crop_preserves_metric_and_pixel_coordinates():
+    from rm27.experiments.vision_lab.board_replay import central_observation
+
+    marker = graphic()
+    img = canvas(marker, center=(342, 270))
+    detector = FixedGraphic(marker, .08, method="aligned")
+    full = detector.detect(img, CAM)
+    cropped = central_observation(detector, img, CAM)
+    assert full.status == cropped.status == "pose"
+    np.testing.assert_allclose(cropped.center, full.center, atol=.01)
+    np.testing.assert_allclose(cropped.corners, full.corners, atol=.01)
+    np.testing.assert_allclose(cropped.position, full.position, atol=.0001)
+    assert central_observation(detector, canvas(marker, center=(90, 150)), CAM).status == "unseen"
+
+
+def test_clipped_fast_search_rechecks_ink_on_native_pixels():
+    from rm27.perception.graphic_strip import PrintedEdge
+
+    detector = PrintedEdge(graphic(), .080, .010)
+    p = np.array([0., .055, .115])
+    corners = CAM.pixels(p+.08*SQUARE@rotation(x=-.8, y=.1).T)
+    for i, art in enumerate((graphic(), graphic(4), np.rot90(graphic()), np.zeros_like(graphic()))):
+        img = canvas()
+        print_square(img, art, corners)
+        obs = detector.detect(cv2.GaussianBlur(img, (3, 3), .75), CAM, coarse_seeds=True)
+        if i == 0:
+            assert obs.status == "pose"
+            np.testing.assert_allclose(obs.position, p, atol=.002)
+        else:
+            assert obs.position is None
+
+
+def test_marker_alignment_budget_is_bounded_and_default_unchanged():
+    for value in (0, -1, 13, True, 1.5):
+        with pytest.raises(ValueError, match="alignment iteration"):
+            FixedGraphic(graphic(), method="margin", alignment_steps=value)
+    image = canvas(graphic())
+    default = FixedGraphic(graphic(), .08, method="aligned").detect(image, CAM)
+    explicit = FixedGraphic(graphic(), .08, method="aligned", alignment_steps=12).detect(image, CAM)
+    assert default.status == "pose" and explicit.status == "pose"
+    np.testing.assert_array_equal(default.corners, explicit.corners)
+    np.testing.assert_array_equal(default.position, explicit.position)

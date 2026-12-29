@@ -10,8 +10,8 @@ import cv2
 import mujoco as mj
 import numpy as np
 
-from rm27.perception.dock_tags import DockTags
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.april_tag import DockTags
+from rm27_tracking.detectors.plate import FixedGraphic
 from .facility import load, parking_pose, place, collisions, SLOT
 from .field_camera import FRONT, DOWN, Lens, Print, optical, prints
 from .scale import TAG_IDS, BLACK_M, tag_image

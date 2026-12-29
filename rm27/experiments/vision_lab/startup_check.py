@@ -16,7 +16,7 @@ import numpy as np
 
 from .field_health import run as health_report
 from .field_stream import FieldInputs
-from .flight_observer import stationary_profile
+from .runtime.startup import stationary_profile
 from .flight_sensors import write
 from .green import synthetic_stamp
 from .native import docker, loader, probe

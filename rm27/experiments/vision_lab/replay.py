@@ -1,7 +1,6 @@
 """Run three independent algorithms on each generated input, never the scoring reference."""
 import argparse
 from contextlib import ExitStack
-from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
@@ -14,10 +13,12 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from rm27.perception.planar_target import Camera, FixedGraphic
+from rm27_tracking.geometry import Camera
+from rm27_tracking.detectors.plate import FixedGraphic
 from .green import green_session, measure, synthetic_stamp
 from .native import ARCHIVE, docker, probe
 from .scene import graphic, SIDE
+from .runtime.observation import encode as encode
 
 
 class Inputs:
@@ -109,10 +110,6 @@ def health(gray):
     coverage = float(np.mean(blocks > 6))
     return dict(contrast=spread, texture_fraction=coverage,
                 image_usable=bool(spread >= 6 and coverage >= .25))
-
-
-def encode(observation):
-    return {k: v.tolist() if isinstance(v, np.ndarray) else v for k, v in asdict(observation).items()}
 
 
 def posteriors(path, times):

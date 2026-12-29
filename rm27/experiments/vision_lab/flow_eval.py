@@ -7,8 +7,8 @@ import json
 import cv2
 import numpy as np
 
-from rm27.perception.downward_flow import DownwardFlow
-from rm27.perception.flow_window import FlowWindow
+from rm27_tracking.flow import DownwardFlow
+from rm27_tracking.flow import FlowWindow
 from .flight_sensors import FLOW_OFFSET, write
 from .scene import Floor, STEP
 from .evaluate import distribution, lines

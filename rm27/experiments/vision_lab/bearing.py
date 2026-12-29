@@ -12,9 +12,9 @@ from pathlib import Path
 import cv2
 import mujoco as mj
 import numpy as np
-from chroma_probe import chroma_probe
+from rm27_tracking.detectors.chroma_probe import chroma_probe
 
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.plate import FixedGraphic
 from .dock import readout
 from .evaluate import distribution, lines
 from .facility import collisions, place
@@ -113,7 +113,7 @@ def observe(folder, library, *, angular=False, images=None):
 
 
 def score(folder):
-    from .estimate import as_graphic
+    from .runtime.fusion import as_graphic
     reg = json.loads((folder/"registration.json").read_text())
     expected = 8 if reg["preview"] else (96 if reg.get("alternate") else 176)
     observations = lines(folder/"pixels.jsonl")

@@ -7,110 +7,22 @@ from types import SimpleNamespace
 
 import cv2
 import numpy as np
-from scipy.spatial.transform import Rotation
 
-from rm27.perception.dock_tags import DockTags
-from rm27.perception.graphic_strip import PrintedEdge
-from rm27.perception.planar_target import FixedGraphic
-from .estimate import Perception
+from rm27_tracking.detectors.april_tag import DockTags
+from rm27_tracking.detectors.partial import PrintedEdge
+from rm27_tracking.detectors.plate import FixedGraphic
+from rm27_tracking.detectors.search import search_plate
+from .runtime.fusion import Perception
 from .green import green_session, measure, synthetic_stamp
 from .native import docker, probe
 from .optics import resize_profile
 from .replay import encode, health, profile, snapshot
 from .scale import BLACK_M
-from .scene import Floor, GRAVITY, ORIGIN, STEP, graphic, rotation
-
-RELEASE_TICK = 500  # 2.5 s at rest after the mechanical settle
-DELAY = 50_000_000
-
-
-class InertialStart:
-    """Stationary, approximately level fixture, zero translational speed, arbitrary yaw.
-
-    The initial coordinate frame takes aircraft heading as X. Bias calibration is
-    conditional on that setup. It cannot determine absolute location or yaw.
-    """
-    def __init__(self):
-        self.static = []
-        self.bias = None
-        self.p, self.v, self.R = np.zeros(3), np.zeros(3), np.eye(3)
-        self.previous = None
-
-    def update(self, index, imu):
-        if index < RELEASE_TICK:
-            self.static.append(imu)
-        if index == RELEASE_TICK:
-            readings = np.array(self.static)
-            if np.max(readings[:, :3].std(axis=0)) > .025 or np.max(readings[:, 3:].std(axis=0)) > .2:
-                raise ValueError("nonstationary initial readings")
-            self.bias = readings.mean(axis=0)-np.r_[np.zeros(3), GRAVITY]
-        if index > RELEASE_TICK:
-            mean = .5*(self.previous+imu)-self.bias
-            dt = STEP*1e-9
-            half = Rotation.from_rotvec(mean[:3]*dt*.5).as_matrix()
-            a = self.R@half@mean[3:]-GRAVITY
-            self.p += dt*(self.v+.5*dt*a)
-            self.v += dt*a
-            self.R = self.R@half@half
-        self.previous = imu.copy()
-
-    def state(self):
-        return dict(p=self.p.copy(), v=self.v.copy(), R=self.R.copy())
-
-    def align(self, output):
-        """Resolve only free translation and yaw between IMU and VIO. No scale fit."""
-        delta = self.R@np.asarray(output["R"]).T
-        Q = rotation(z=math.atan2(delta[1, 0]-delta[0, 1], delta[0, 0]+delta[1, 1]))
-        return self.p-Q@output["p"], Q
-
-
-STARTUPS = ("jerk", "parked", "parked_raw", "parked_clahe", "jerk_raw", "parked_imu_clahe")
-
-
-def stationary_profile(text, policy):
-    """Select the initial zero-velocity test in this private profile only."""
-    # The upstream parser intentionally spells the YAML key 'multipler'.
-    expected = {"try_zupt": "true", "zupt_only_at_beginning": "true", "zupt_max_velocity": "0.1",
-                "zupt_max_disparity": "0.5", "zupt_chi2_multipler": "0"}
-    if policy not in ("original", "inertial"):
-        raise ValueError("unknown stationary policy")
-    lines = text.splitlines(keepends=True)
-    for field, value in expected.items():
-        matches = [i for i, line in enumerate(lines) if line.lstrip().startswith(field+":")]
-        if len(matches) != 1 or lines[matches[0]].split("#", 1)[0].strip() != f"{field}: {value}":
-            raise ValueError(f"unexpected startup setting {field}")
-        if policy == "inertial" and field in ("zupt_max_disparity", "zupt_chi2_multipler"):
-            new = "0.0" if field == "zupt_max_disparity" else "1"
-            i, = matches
-            lines[i] = lines[i].replace(f"{field}: {value}", f"{field}: {new}", 1)
-    return "".join(lines)
-
-
-def configure_start(out, startup):
-    """T14 copy only. Preserve the jerk-based setting for historical comparisons."""
-    if startup == "jerk":
-        return
-    if startup not in STARTUPS:
-        raise ValueError("unsupported initialization")
-    path = out/"profile/estimator_config.yaml"
-    text = path.read_text()
-    if "_" in startup:
-        # On dark rendered backgrounds global equalization amplifies sensor noise.
-        method = "CLAHE" if startup.endswith("_clahe") else "NONE"
-        old = 'histogram_method: "HISTOGRAM"'
-        if text.count(old) != 1:
-            raise ValueError("unexpected normalization configuration")
-        text = text.replace(old, f'histogram_method: "{method}"')
-    fields = ("try_zupt", "zupt_only_at_beginning") if startup.startswith("parked") else ()
-    for field in fields:
-        old = field+": false"
-        if text.count(old) != 1:
-            raise ValueError("unexpected startup configuration")
-        text = text.replace(old, field+": true")
-    if startup == "parked_imu_clahe":
-        text = stationary_profile(text, "inertial")
-    path.write_text(text)
-
+from .scene import Floor, ORIGIN, STEP, graphic
+from .runtime.startup import (
+    DELAY, InertialStart, RELEASE_TICK as RELEASE_TICK, STARTUPS as STARTUPS,
+    configure_start, stationary_profile as stationary_profile,
+)
 
 class Observer:
     """Use one shared exposure. The tag, green light and fixed artwork are separate observations."""
@@ -162,14 +74,12 @@ class Observer:
             fx = self.vio_cam.fx
         pixel["horizontal_deg"] = (None if pixel["xy"] is None else
                                    math.degrees(math.atan((pixel["xy"][0]-319.5)/fx)))
-        optics = dict(green=pixel, board=encode(self.board.detect(raw_gray, self.camera)),
-                      optical_frame=index)
-        if reacquire and self.edge and optics["board"]["status"] == "unseen":
-            edge = self.edge.detect(raw_gray, self.camera)
-            optics["strip_status"] = edge.status
-            if edge.status == "pose":
-                optics["full_board"] = optics["board"]
-                optics["board"] = encode(edge)
+        search = search_plate(self.board, raw_gray, self.camera, edge=self.edge if reacquire else None)
+        optics = dict(green=pixel, board=encode(search.selected), optical_frame=index)
+        if search.partial is not None:
+            optics["strip_status"] = search.partial.status
+            if search.selected is search.partial:
+                optics["full_board"] = encode(search.full)
         # Decode the parking label at departure only. The moving beacon is never a plate fix.
         if index <= RELEASE_TICK+320:
             f = self.tags.detect(raw_gray, epoch=0, stamp_ns=t)

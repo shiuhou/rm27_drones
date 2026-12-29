@@ -5,7 +5,7 @@ import math
 import cv2
 import numpy as np
 
-from rm27.perception.planar_target import Camera
+from rm27_tracking.geometry import Camera
 
 ORIGIN = 10**9
 STEP = 5_000_000

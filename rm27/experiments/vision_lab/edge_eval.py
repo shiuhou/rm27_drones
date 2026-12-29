@@ -8,8 +8,8 @@ from time import perf_counter_ns
 import cv2
 import numpy as np
 
-from rm27.perception.graphic_strip import PrintedEdge
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.partial import PrintedEdge
+from rm27_tracking.detectors.plate import FixedGraphic
 from .dock import readout
 from .evaluate import lines, distribution
 from .field_camera import prints

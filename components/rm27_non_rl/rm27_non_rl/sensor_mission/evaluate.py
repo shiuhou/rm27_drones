@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from rm27_sim.simulation.asm2 import ContactScorer
-from rm27_non_rl.sensor_mission.assets import ROOT, read, sha
+from rm27_non_rl.sensor_mission.assets import read, sha, workspace_root
 
 
 def require(value, reason):
@@ -130,6 +130,7 @@ def continuation_evidence(events, plan, settings, times, position):
 
 
 def evaluate(directory):
+    root = workspace_root()
     flight = directory / "flight"
     reg = read(directory / "registration.json")
     result = read(flight / "result.json")
@@ -168,21 +169,21 @@ def evaluate(directory):
     pins = read(snap / "hashes.json")
 
     def pinned(path):
-        rel = path.relative_to(ROOT)
+        rel = path.relative_to(root)
         require(sha(snap / rel) == pins[str(rel)], "SOURCE_CHANGED")
         return snap / rel
 
-    cfg = pinned(ROOT / reg["source"] / "config.json")
+    cfg = pinned(root / reg["source"] / "config.json")
     cfg = read(cfg)
     cfg["contact_outcome_profile"] = "rm27.contact_outcome.v1"
     mapping = read(pinned(Path(reg["target_mapping_path"])))
-    aircraft = ROOT / "components/rm27_sim" / cfg["aircraft"]
-    metadata_pinned = str(aircraft.relative_to(ROOT)) in pins
+    aircraft = root / "components/rm27_sim" / cfg["aircraft"]
+    metadata_pinned = str(aircraft.relative_to(root)) in pins
     if metadata_pinned:
         metadata = read(pinned(aircraft.parent / read(pinned(aircraft))["plant_metadata"]))
     else:
         metadata = read(aircraft.parent / read(aircraft)["plant_metadata"])
-    scene = pinned(ROOT / reg["source"] / "scene.mjb")
+    scene = pinned(root / reg["source"] / "scene.mjb")
     require(sha(scene) == reg["scene_sha256"], "MODEL_SOURCE_CHANGED")
     model = mujoco.MjModel.from_binary_path(str(scene))
     scorer = ContactScorer(SimpleNamespace(model=model, body=seal["body"]), mapping, metadata, cfg)

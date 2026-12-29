@@ -8,8 +8,8 @@ import time
 import cv2
 import numpy as np
 
-from rm27.perception.dock_tags import DockTags
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.april_tag import DockTags
+from rm27_tracking.detectors.plate import FixedGraphic
 from .optics import PROFILES, description, registered
 from .scene import SQUARE, graphic, print_square, rotation, texture
 from .board import angle_deg

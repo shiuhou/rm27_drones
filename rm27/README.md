@@ -1,5 +1,7 @@
 # RM27 integration and compatibility package
 
+[Tracking 0.4 與 ASM2 工作站重建](../deploy/vision_lab/README.md) · [T28 和 T29 的共用感測與離線驗收](../rm27/experiments/vision_lab/README.md)
+
 Shared simulation, scene composition, SITL adapters and viewers live in
 [`components/rm27_sim/rm27_sim/`](../components/rm27_sim/rm27_sim/).
 Start simulation work in that repo with `python -m rm27_sim --help`;

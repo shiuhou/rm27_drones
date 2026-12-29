@@ -2,7 +2,7 @@
 from dataclasses import asdict
 import math
 
-from rm27.perception.planar_target import Camera
+from rm27_tracking.geometry import Camera, resize_profile as resize_profile
 
 PROFILES = {"ar0234": 92., "legacy112": 112.}
 
@@ -24,13 +24,6 @@ def registered(width, optics):
 
 def ar0234(width=1920):
     return registered(width, "ar0234")
-
-
-def resize_profile(camera, width=640, height=480):
-    """Same full rays after resampling, including the OpenCV pixel-centre offsets."""
-    sx, sy = width/camera.width, height/camera.height
-    return Camera(width, height, camera.fx*sx, camera.fy*sy, (camera.cx+.5)*sx-.5,
-                  (camera.cy+.5)*sy-.5, camera.radtan)
 
 
 def description(camera):

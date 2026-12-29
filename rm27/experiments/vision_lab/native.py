@@ -8,8 +8,8 @@ from types import SimpleNamespace
 import uuid
 
 import cv2
+from components.rm27_tracking_rk3576.detector.tools.video_replay import benchmark_rk3576 as t7
 from .green import TRACKING, TOOLS
-import benchmark_rk3576 as t7
 
 probe = t7.t6
 ARCHIVE = TRACKING / "artifacts/t7_vio_latency_01"

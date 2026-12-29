@@ -42,7 +42,7 @@
 [submodule "components/rm_mjcf"]
 	path = components/rm_mjcf
 	url = https://github.com/CosmosMount/rm_mjcf.git
-	branch = feat/moving-base-target
+	branch = main
 
 [submodule "components/rm27_tracking_rk3576"]
 	path = components/rm27_tracking_rk3576

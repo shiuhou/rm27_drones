@@ -10,8 +10,8 @@ import cv2
 import mujoco as mj
 import numpy as np
 
-from rm27.perception.dock_tags import DockTags
-from rm27.perception.planar_target import measure_square
+from rm27_tracking.detectors.april_tag import DockTags
+from rm27_tracking.geometry import measure_square
 from .board import angle_deg
 from .evaluate import lines, distribution
 from .facility import collisions, place

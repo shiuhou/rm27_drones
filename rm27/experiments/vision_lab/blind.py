@@ -10,7 +10,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from .estimate import Inputs, Perception, schedule
+from .estimate import Inputs, schedule
+from .runtime.fusion import Perception
 from .evaluate import Align, lines
 from .native import probe
 from .scene import ORIGIN, Scene

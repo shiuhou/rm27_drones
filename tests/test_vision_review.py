@@ -74,3 +74,17 @@ def test_verify_rejects_extra_files_and_path_escape(tmp_path):
     path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match="invalid source path"):
         review.verify(tmp_path)
+
+
+def test_extensionless_launcher_admission_is_path_and_interpreter_specific(tmp_path):
+    directory = tmp_path / "onboard"
+    directory.mkdir()
+    launcher = directory / "mission"
+    launcher.write_text("#!/usr/bin/env python3\n")
+    assert list(review.source_files(tmp_path, ["onboard"])) == [launcher]
+    launcher.write_text("#!/usr/bin/env python3 unexpected\n")
+    with pytest.raises(ValueError, match="unexpected launcher"):
+        list(review.source_files(tmp_path, ["onboard"]))
+    launcher.rename(directory / "other")
+    with pytest.raises(ValueError, match="unexpected source file type"):
+        list(review.source_files(tmp_path, ["onboard"]))

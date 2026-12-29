@@ -10,8 +10,8 @@ import cv2
 import numpy as np
 
 from rm27_tracking.shared import SharedConfig, run_shared
-from rm27.perception.dock_tags import DockTags
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.april_tag import DockTags
+from rm27_tracking.detectors.plate import FixedGraphic
 from .green import green_session, measure
 from .native import docker, probe
 from .replay import Inputs, NativeStream, encode, profile

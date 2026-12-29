@@ -4,7 +4,6 @@ from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
-import sys
 import time
 
 import cv2
@@ -13,8 +12,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 TRACKING = ROOT / "components/rm27_tracking_rk3576"
 TOOLS = TRACKING / "detector/tools/video_replay"
-sys.path.insert(0, str(TOOLS))
-from benchmark_shared import pixel_session
+from rm27_tracking.detectors.green import measure as measure, pixel_session
 from rm27_tracking.pipeline import FrameStamp
 
 FPS = 20
@@ -32,13 +30,6 @@ def synthetic_stamp(epoch, seq, ts):
 def green_session(binary, mode, **kwargs):
     cmd = [str(binary), "--config", str(TOOLS / "simulation_green.conf"), f"--pixel-{mode}"]
     return pixel_session(cmd, backend=f"pixel-{mode}", **kwargs)
-
-
-def measure(request, stamp, bgr):
-    t0 = time.perf_counter_ns()
-    kind, p = request(stamp, bgr)
-    return {"kind": kind, "xy": [p["center"][k] for k in ("x", "y")] if kind == "measured" else None,
-            "wall_us": (time.perf_counter_ns() - t0) // 1000}
 
 
 def background(rng):

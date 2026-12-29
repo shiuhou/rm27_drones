@@ -10,7 +10,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from rm27.perception.fixed_reference import FixedReference, AnchorPolicy
-from .estimate import as_graphic, camera_pose, DELIVERY_NS
+from .runtime.fusion import as_graphic, camera_pose, DELIVERY_NS
 from .scene import GRAVITY, ORIGIN, STEP
 
 

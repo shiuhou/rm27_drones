@@ -9,7 +9,7 @@ import mujoco as mj
 import numpy as np
 from PIL import Image
 
-from rm27.perception.planar_target import Camera
+from rm27_tracking.geometry import Camera
 from .facility import place
 from .field_camera import Lens, Print, prints
 from .presentation import (AMBER, CORAL, MUTED, SKY, TEAL, WHITE,

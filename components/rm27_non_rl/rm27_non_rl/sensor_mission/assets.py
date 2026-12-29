@@ -4,7 +4,22 @@ import json, hashlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-ROOT = next(parent for parent in HERE.parents if (parent / "components/rm27_sim").is_dir())
+
+
+def workspace_root():
+    """Resolve only the owning checkout, never an unrelated ancestor of a venv."""
+    component = HERE.parent.parent
+    root = component.parent.parent
+    if component != root / "components/rm27_non_rl" or not (root / "components/rm27_sim").is_dir():
+        raise FileNotFoundError("RM27 workspace with Non-RL and Sim sources required for registered assets")
+    return root
+
+
+def __getattr__(name):
+    # Source-based experiment scripts import ROOT. Standalone I/O needs no checkout.
+    if name == "ROOT":
+        return workspace_root()
+    raise AttributeError(name)
 
 
 def read(path):
@@ -25,7 +40,8 @@ def save(path, value):
 
 def scene_directory(registration):
     """New private runs load their isolated MJB. Legacy receipts retain their original location."""
-    source = ROOT / registration["source"]
+    root = workspace_root()
+    source = root / registration["source"]
     if registration.get("isolated_scene") is True:
-        return Path(registration["source_snapshot"]) / source.relative_to(ROOT)
+        return Path(registration["source_snapshot"]) / source.relative_to(root)
     return source

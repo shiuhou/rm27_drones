@@ -22,13 +22,14 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+vision = ["rm27-tracking[opencv]==0.4.0"]
 dev = [
   "pytest>=8.0",
   "ruff>=0.6",
 ]
 
 [tool.setuptools]
-packages = ["rm27", "rm27.integration", "rm27.experiments", "rm27_exchange", "rm27_exchange._contracts_v010"]
+packages = ["rm27", "rm27.integration", "rm27.perception", "rm27.experiments", "rm27_exchange", "rm27_exchange._contracts_v010"]
 include-package-data = false
 
 [tool.setuptools.package-dir]

@@ -8,7 +8,7 @@ import numpy as np
 
 from .board import angle_deg
 from .scene import ORIGIN, Scene
-from .estimate import rotation_wxyz
+from .runtime.fusion import rotation_wxyz
 from .native import probe
 
 

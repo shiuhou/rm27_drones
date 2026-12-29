@@ -8,7 +8,7 @@ import cv2
 import mujoco as mj
 import numpy as np
 
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.plate import FixedGraphic
 from .dock import readout
 from .evaluate import lines
 from .facility import place

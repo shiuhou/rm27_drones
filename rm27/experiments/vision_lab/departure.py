@@ -5,7 +5,7 @@ import numpy as np
 from rm27_contact_physics.control import Septic
 from rm27_contact_physics.model import VehicleEstimate
 from rm27_non_rl.asm2_contact_control import ApproachTracker, Reference
-from .flight_observer import RELEASE_TICK
+from .runtime.startup import RELEASE_TICK
 from .scene import STEP
 
 ZERO = np.zeros(3)

@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import cv2
 import numpy as np
 
-from .estimate import admission
+from .runtime.fusion import admission
 from .flight_sensors import write
 from .green import TOOLS, measure, pixel_session, synthetic_stamp
 from .native import loader, probe

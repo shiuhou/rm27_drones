@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rm27-vision-lab"
+version = "0.1.0"
+description = "Offline workstation vision experiments and source-matched replay helpers"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "rm27-integration[vision]==0.1.0",
+  "rm27-non-rl==0.1.0",
+  "rm27-sim==0.1.0",
+  "rm27-contact-physics==0.1.0",
+]
+
+# Built from an explicit staging tree. The components namespace is private to
+# the workstation. Never install a second rm27 package from the VIO checkout.
+[tool.setuptools.packages.find]
+include = ["rm27.experiments.vision_lab*", "components.rm27_vio.*", "components.rm27_tracking_rk3576.*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+"components.rm27_tracking_rk3576.detector.tools.video_replay" = ["simulation_green.conf"]

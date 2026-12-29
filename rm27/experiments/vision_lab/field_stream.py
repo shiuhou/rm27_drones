@@ -12,17 +12,17 @@ import cv2
 import numpy as np
 
 from rm27_tracking.shared import SharedConfig, run_shared
-from rm27.perception.dock_tags import DockTags
-from rm27.perception.planar_target import FixedGraphic
+from rm27_tracking.detectors.april_tag import DockTags
+from rm27_tracking.detectors.plate import FixedGraphic
 from .evaluate import lines, distribution
-from .estimate import admission
+from .runtime.fusion import admission
 from .native import docker, probe
 from .optics import ar0234
 from .replay import Inputs, encode, health, snapshot
 from .scene import graphic, ORIGIN, STEP
 from .scale import BLACK_M
 from .shared import Paced
-from chroma_probe import chroma_probe
+from rm27_tracking.detectors.chroma_probe import chroma_probe
 
 
 class FieldInputs(Inputs):

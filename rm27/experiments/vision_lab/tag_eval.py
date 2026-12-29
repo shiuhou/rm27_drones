@@ -6,7 +6,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from rm27.perception.dock_tags import DockTags
+from rm27_tracking.detectors.april_tag import DockTags
 from .scale import TAG_IDS, BLACK_M
 from .scene import Floor
 from .dock import readout

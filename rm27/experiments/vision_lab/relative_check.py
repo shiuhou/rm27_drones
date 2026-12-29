@@ -75,7 +75,7 @@ def run(folder, out):
 def reacquire(folder, out, *, lock_plate=False, plate_velocity=False):
     """Replay clipped prints with the original IMU and delivery clocks. No extra flight time."""
     import cv2
-    from rm27.perception.graphic_strip import PrintedEdge
+    from rm27_tracking.detectors.partial import PrintedEdge
     from .optics import ar0234
     from .replay import encode
     from .scale import BLACK_M
